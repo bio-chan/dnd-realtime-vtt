@@ -1,5 +1,5 @@
 // ข้อมูลอ้างอิงสำหรับการสร้างตัวละคร (อิง D&D 5e แบบย่อ + อาชีพเสริมแนวแฟนตาซี)
-window.GAME = {
+(typeof window !== "undefined" ? window : globalThis).GAME = {
   STATS: ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'],
   STAT_TH: { STR: 'พละกำลัง', DEX: 'ความคล่องแคล่ว', CON: 'ความอึด', INT: 'สติปัญญา', WIS: 'ปัญญาญาณ', CHA: 'เสน่ห์' },
 
@@ -20,7 +20,7 @@ window.GAME = {
     { k: 'gnome', n: 'โนม', en: 'Gnome', b: { INT: 2, CON: 1 }, spd: '25ft', size: 'เล็ก',
       desc: 'นักประดิษฐ์ตัวจิ๋วขี้สงสัย ชอบกลไกและภาพลวงตา พลังเวทต้านทานได้ดี', trait: 'ได้เปรียบเมื่อต้านเวทที่โจมตีจิตใจ' },
     { k: 'dragonborn', n: 'ดราก้อนบอร์น', en: 'Dragonborn', b: { STR: 2, CHA: 1 }, spd: '30ft', size: 'กลาง',
-      desc: 'ลูกหลานมังกรรูปร่างคล้ายมนุษย์ มีเกล็ด ภาคภูมิใจในตระกูล พ่นลมหายใจธาตุได้', trait: 'พ่นไฟ/น้ำแข็ง/สายฟ้า และต้านทานธาตุนั้น' },
+      desc: 'ลูกหลานมังกรรูปร่างคล้ายมนุษย์ มีเกล็ด ภาคภูมิใจในตระกูล พ่นลมหายใจธาตุได้', trait: 'ทนไฟ (โดนครึ่งเดียว) และพ่นลมหายใจมังกรได้' },
     { k: 'tiefling', n: 'ทีฟลิ่ง', en: 'Tiefling', b: { CHA: 2, INT: 1 }, spd: '30ft', size: 'กลาง',
       desc: 'มีเลือดปีศาจปน มีเขาและหาง มักถูกคนรังเกียจ แต่มีเสน่ห์และพลังเวทแฝง', trait: 'ต้านทานไฟ ใช้เวทนรกได้เล็กน้อย' },
     { k: 'halfelf', n: 'ฮาล์ฟเอลฟ์', en: 'Half-Elf', b: { CHA: 2, DEX: 1, WIS: 1 }, spd: '30ft', size: 'กลาง',
@@ -44,7 +44,7 @@ window.GAME = {
     { k: 'tortle', n: 'มนุษย์เต่า', en: 'Tortle', b: { STR: 2, WIS: 1 }, spd: '30ft', size: 'กลาง',
       desc: 'นักเดินทางใจเย็นที่พกบ้าน (กระดอง) ไปทุกที่ อดทนและมีปรัชญา', trait: 'กระดองให้ AC 17 หดตัวป้องกันได้' },
     { k: 'genasi', n: 'เจนาซี', en: 'Genasi', b: { CON: 2, INT: 1 }, spd: '30ft', size: 'กลาง',
-      desc: 'ผู้มีพลังธาตุ (ดิน น้ำ ลม ไฟ) ไหลเวียนในตัว รูปร่างสะท้อนธาตุของตน', trait: 'ต้านทานธาตุของตน ใช้เวทธาตุเล็กน้อย' },
+      desc: 'ผู้มีพลังธาตุ (ดิน น้ำ ลม ไฟ) ไหลเวียนในตัว รูปร่างสะท้อนธาตุของตน', trait: 'ทนสายฟ้าและความเย็น ใช้เวทธาตุได้เล็กน้อย' },
     { k: 'triton', n: 'ไทรทัน', en: 'Triton', b: { STR: 1, CON: 1, CHA: 1 }, spd: '30ft', size: 'กลาง',
       desc: 'ผู้พิทักษ์จากใต้ทะเลลึก หายใจได้ทั้งบนบกและในน้ำ สง่างามแต่ไม่ค่อยรู้โลกบนบก', trait: 'ว่ายน้ำเร็ว หายใจใต้น้ำ คุยกับสัตว์ทะเล' },
     { k: 'goblin', n: 'ก็อบลิน', en: 'Goblin', b: { DEX: 2, CON: 1 }, spd: '30ft', size: 'เล็ก',
@@ -113,8 +113,8 @@ window.GAME = {
       desc: 'สร้างอาชีพของคุณเอง ตั้งชื่ออาชีพในช่องด้านล่าง แล้วตกลงความสามารถกับ DM' },
   ],
   ALIGN: ['', 'Lawful Good (ดี-มีระเบียบ)', 'Neutral Good (ดี-เป็นกลาง)', 'Chaotic Good (ดี-อิสระ)', 'Lawful Neutral (กลาง-มีระเบียบ)', 'True Neutral (เป็นกลาง)', 'Chaotic Neutral (กลาง-อิสระ)', 'Lawful Evil (ชั่ว-มีระเบียบ)', 'Neutral Evil (ชั่ว-เป็นกลาง)', 'Chaotic Evil (ชั่ว-อิสระ)'],
-  CONDITIONS: ['ติดพิษ (Poisoned)', 'ล้มลง (Prone)', 'ตาบอด (Blinded)', 'ถูกมัด (Restrained)', 'ถูกจับ (Grappled)', 'หวาดกลัว (Frightened)', 'ถูกสะกด (Charmed)', 'มึนงง (Stunned)', 'อัมพาต (Paralyzed)', 'ล่องหน (Invisible)', 'หูหนวก (Deafened)', 'เหนื่อยล้า (Exhaustion)', 'ไร้ความสามารถ (Incapacitated)', 'กลายเป็นหิน (Petrified)', 'หมดสติ', 'ติดไฟ (Burning)', 'ได้รับพร (Blessed)'],
-  ITEM_TYPES: { consumable: 'ใช้แล้วหมด', weapon: 'อาวุธ', armor: 'ชุดเกราะ', shield: 'โล่', misc: 'ทั่วไป' },
+  CONDITIONS: ['ติดพิษ (Poisoned)', 'ล้มลง (Prone)', 'ตาบอด (Blinded)', 'ถูกมัด (Restrained)', 'ถูกจับ (Grappled)', 'หวาดกลัว (Frightened)', 'ถูกสะกด (Charmed)', 'มึนงง (Stunned)', 'อัมพาต (Paralyzed)', 'ล่องหน (Invisible)', 'หูหนวก (Deafened)', 'เหนื่อยล้า (Exhaustion)', 'ไร้ความสามารถ (Incapacitated)', 'กลายเป็นหิน (Petrified)', 'หมดสติ', 'ติดไฟ (Burning)', 'ได้รับพร (Blessed)', 'ถูกสาป (Cursed)', 'เร่งความเร็ว (Hasted)', 'คลั่ง (Raging)', 'ฟื้นตัว (Regenerating)', 'ซ่อนตัว (Hidden)', 'เรืองแสง (Glowing)', 'เสียสมาธิ (Rattled)'],
+  ITEM_TYPES: { consumable: 'ใช้แล้วหมด', weapon: 'อาวุธ', armor: 'ชุดเกราะ', shield: 'โล่', trinket: 'เครื่องประดับ', misc: 'ทั่วไป' },
   POINT_COST: { 8: 0, 9: 1, 10: 2, 11: 3, 12: 4, 13: 5, 14: 7, 15: 9 },
   MAX_PLAYERS: 8,
 };

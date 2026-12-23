@@ -1,0 +1,14 @@
+// ตรวจผังทุกสถานที่: ภาพกับกฎต้องตรงกัน ทุกจุดต้องเดินถึงเมื่อเปิดประตู   node tools/paint/check.js
+const P = require('../../content/places.js'), Mp = require('../../content/maps.js'), fs = require('fs'), path = require('path'); let bad = 0; const say = (id, t) => { bad++; console.log(id + ': ' + t); };
+const src = fs.readFileSync(path.join(__dirname, 'props.js'), 'utf8'), body = src.slice(src.indexOf('  const P = {'), src.indexOf('  // ต้นไม้: พุ่ม')), props = {}; for (const m of body.matchAll(/^    ([a-z]+): \[/gm)) props[m[1]] = m.index; const names = Object.keys(props); names.forEach((n, i) => { const t = body.slice(props[n], props[names[i + 1]] ?? body.length).trim(); props[n] = /, 1\],?(\s*\};)?$/.test(t); });
+for (const n of names) if (props[n] !== P.SOLID.has(n)) say('SOLID', `${n} ในตัววาด ${props[n]} แต่ในเกม ${P.SOLID.has(n)}`);
+for (const { id } of P.list) {
+    const p = P.all[id]; if (!p) continue; const c = Mp.clean(p.rows, p.base, p.floor), at = (x, y) => c.rows[y]?.[x], wide = new Set(p.rows.map(r => r.length)); if (wide.size > 1) say(id, 'แถวยาวไม่เท่ากัน'); if (!c.spawn) { say(id, 'ไม่มีจุดเริ่ม'); continue; }
+    const cover = new Set(); for (const [k, x, y, w, h] of p.art) { if (props[k] === undefined) say(id, 'ไม่รู้จัก ' + k); if (!P.SOLID.has(k)) { if ('stairs ladder cavemouth'.includes(k)) for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) cover.add((x + i) + ',' + (y + j)); continue; } for (const [i, j] of P.cells(x, y, w, h)) { cover.add(i + ',' + j); if (!'oO*TW'.includes(at(i, j)) && !(w > 2 && h > 2)) say(id, `${k} ${x},${y} ทับช่อง ${i},${j} ที่เป็น ${p.rows[j]?.[i]}`); } }
+    const seen = new Set([c.spawn.x + ',' + c.spawn.y]), q = [c.spawn]; while (q.length) { const { x, y } = q.pop(); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const k = (x + a) + ',' + (y + b), t = at(x + a, y + b); if (t && !seen.has(k) && '._,=":~L>+X/'.includes(t)) { seen.add(k); q.push({ x: x + a, y: y + b }); } } }
+    for (const [k, m] of Object.entries(c.marks)) if (!seen.has(m.x + ',' + m.y) && !p.fixed?.includes(k)) say(id, `จุด ${k} เดินไม่ถึง`); let lost = []; for (let y = 0; y < c.h; y++) for (let x = 0; x < c.w; x++) if ('_.=~C'.includes(at(x, y)) && !seen.has(x + ',' + y) && at(x, y) !== 'C') lost.push(x + ',' + y); if (lost.length > 3) say(id, `พื้น ${lost.length} ช่องเดินไม่ถึง: ${lost.join(' ')}`);
+    if (process.argv[2] === id) { console.log('   ' + [...c.rows[0]].map((_, i) => i % 10).join('')); p.rows.forEach((l, i) => console.log(String(i).padStart(2) + ' ' + l)); }
+}
+// ภาพที่บันทึกไว้ต้องวาดจากผังล่าสุด แก้ผังแล้วลืมวาดใหม่จะรู้ทันที
+const done = require('./painted.json'), { mark } = require('./mark.js'); for (const id of Object.keys(P.all)) if (done[id] !== mark(P.sheet(id))) say(id, 'แก้ผังแล้วยังไม่ได้วาดภาพใหม่');
+console.log(bad ? `พบ ${bad} จุด` : `ผังทั้ง ${Object.keys(P.all).length} ที่ตรงกันหมด`); process.exitCode = bad ? 1 : 0;

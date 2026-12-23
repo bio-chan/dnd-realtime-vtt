@@ -1,0 +1,12 @@
+<!doctype html><html lang="th"><meta charset="utf-8"><title>ห้องวาดแมพ</title>
+<style>body{margin:0;background:#26211d;color:#eee;font:14px sans-serif}nav{padding:8px;display:flex;flex-wrap:wrap;gap:6px}nav a{color:#e8d9a8}canvas{display:block;max-width:100vw;max-height:calc(100vh - 4px);width:auto;height:auto;margin:auto}#sheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:8px;padding:8px}#sheet figure{margin:0}#sheet img{width:100%;display:block}</style>
+<nav></nav><div id="out"></div>
+<script src="ground.js"></script><script src="props.js"></script><script src="scene.js"></script>
+<script>
+  const Q = new URLSearchParams(location.search); let ALL = [];
+  const load = async () => ALL = await (await fetch('/places')).json();
+  const blob = (cv, q) => new Promise(r => cv.toBlob(r, 'image/webp', q));
+  async function save(id, q = .8) { const p = ALL.find(x => x.id === id), cv = Scene.render(p, document.createElement('canvas')), s = document.createElement('canvas'); s.width = 360; s.height = Math.round(360 * cv.height / cv.width); const c = s.getContext('2d'); c.imageSmoothingQuality = 'high'; c.drawImage(cv, 0, 0, s.width, s.height); const a = await (await fetch('/save/place-' + id, { method: 'POST', body: await blob(cv, q) })).json(); await fetch('/save/place-' + id + '.s', { method: 'POST', body: await blob(s, .76) }); return [id, Math.round(a.n / 1024)]; }
+  async function saveAll(ids) { const out = []; for (const id of ids || ALL.map(p => p.id)) { out.push(await save(id)); await new Promise(r => setTimeout(r)); } return out; }
+  load().then(() => { const id = Q.get('p'), out = document.getElementById('out'); if (!id) { document.querySelector('nav').innerHTML = ALL.map(p => `<a href="?p=${p.id}">${p.n}</a>`).join(''); return; } document.querySelector('nav').remove(); const p = ALL.find(x => x.id === id), t = performance.now(), cv = Scene.render(p, document.createElement('canvas')); out.append(cv); window.CV = cv; const z = Q.get('z'); if (z) { const [x, y, w, h] = z.split(',').map(Number), c = document.createElement('canvas'); c.width = w * 48; c.height = h * 48; c.getContext('2d').drawImage(cv, -x * 48, -y * 48); out.replaceChildren(c); } document.title = `${p.n} ${Math.round(performance.now() - t)} ms`; window.DONE = true; });
+</script></html>

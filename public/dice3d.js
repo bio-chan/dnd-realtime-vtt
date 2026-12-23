@@ -24,7 +24,7 @@ window.Dice3D = (() => {
     return ready;
   }
   function resize() {
-    const w = window.innerWidth, h = window.innerHeight;
+    const w = canvas.clientWidth || 600, h = canvas.clientHeight || 270;
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
   }
 
@@ -108,7 +108,7 @@ window.Dice3D = (() => {
     canvas.classList.add('show');
     start = performance.now(); last = start;
     raf = requestAnimationFrame(tick);
-    hideTimer = setTimeout(hide, 3600);
+    hideTimer = setTimeout(hide, 2500);
     return true;
   }
   function tick(now) {

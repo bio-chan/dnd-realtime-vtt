@@ -1,0 +1,105 @@
+/* =====================================================================
+   แท็บเนื้อเรื่องของ DM: เรื่องสำเร็จรูป อีเวนต์สำเร็จรูป เบาะแส และร้านตามธีม
+   หลักคิด: DM ไม่ต้องจำอะไร ปุ่มที่ควรกดต่อไปเป็นปุ่มเข้มเสมอ และข้ามหรือย้อนได้ทุกขั้น
+   ===================================================================== */
+const TL = () => (UI.tl ??= { open: {}, beat: null }), EV_KINDS = () => [...new Set((ROOM.tales?.events || []).map(e => e.kind))];
+const skillName = (k) => Rules.SKILL[k]?.n || '';
+const callLabel = (c) => c.skill ? skillName(c.skill) : c.save ? `ป้องกันด้วย${STAT_WORD[c.stat]}` : STAT_WORD[c.stat];
+const levels = () => ROOM.party.map(p => p.char.level || 1);
+// เลือกทักษะแล้วค่าพลังตามให้ เปลี่ยนค่าพลังเองทักษะก็หลุดให้
+function syncSkill(o) { const k = Rules.SKILL[o.skill]; if (!k) { o.skill = ''; o._s = ''; } else if (o._s !== o.skill) { o.stat = k.stat; o._s = o.skill; } else if (o.stat !== k.stat) { o.skill = ''; o._s = ''; } return o; }
+const skillPick = (p) => pick1(p, [['', 'หรือเลือกเป็นทักษะ']].concat(Rules.SKILLS.map(s => [s.k, `${s.n} (${STAT_WORD[s.stat]})`])), { label: 'ทักษะ' });
+
+// ------------------------------------------------------------------ หนึ่งขั้นของเรื่อง ใช้หน้าตาเดียวกันกับอีเวนต์
+function beatSteps(b, ev) {
+  const c = b.call, to = (a) => `data-do="beat:${ev ? 'e' : b.i}:${a}"`, judged = (b.ok?.used || b.no?.used), now = b.read && !b.said ? 'read' : c && !c.used ? 'call' : c?.wait ? 'wait' : c && (b.ok || b.no) && !judged ? 'judge' : 'acts', main = (k) => now === k ? 'btn-main' : '';
+  const hint = c && c.win !== null && now === 'judge' ? (c.win ? b.ok : b.no) : null;
+  return `${b.read ? `<p class="read ${b.said ? 'said' : ''}">${h(b.read)}</p><button class="btn ${main('read')}" ${to('read')}>${ui('megaphone')}${b.said ? 'ขึ้นจอผู้เล่นอีกครั้ง' : 'อ่านให้ผู้เล่นฟัง'}</button>` : ''}
+    ${b.tip ? `<p class="dm-tip">${h(b.tip)}</p>` : ''}
+    ${c ? `<div class="bt-call"><button class="btn ${main('call')}" ${to('call')}>${ui('dices')}${c.used ? 'ให้ทอยใหม่' : `ให้ทอย${h(c.label)}`} <small>ต้องได้ ${c.dc}</small></button>${now === 'wait' ? '<span class="wait">รอผู้เล่นทอย</span>' : c.win !== null ? `<span class="tag ${c.win ? 'ok' : 'no'}">ผ่าน ${c.pass} จาก ${c.of} คน</span>` : ''}</div>
+      ${b.ok || b.no ? `<div class="bt-judge">${b.ok ? `<button class="btn ${now === 'judge' && c.win !== false ? 'btn-main' : ''} ${b.ok.used ? 'used' : ''}" ${to('ok')}>${ui('check')}ทำได้</button>` : ''}${b.no ? `<button class="btn ${now === 'judge' && c.win === false ? 'btn-main' : ''} ${b.no.used ? 'used' : ''}" ${to('no')}>${ui('x')}ทำไม่ได้</button>` : ''}</div>${hint?.read ? `<p class="preview">${h(hint.read)}</p>` : ''}` : ''}` : ''}
+    ${b.acts.length ? `<div class="bt-acts">${b.acts.map(a => `<button class="${a.used ? 'used' : ''} ${now === 'acts' && a.main && !a.used ? 'main' : ''}" ${to(a.k)}><b>${a.used ? ui('check') : a.fight ? ui('swords') : ''}${h(a.b)}</b>${a.note ? `<small>${h(a.note)}</small>` : ''}</button>`).join('')}</div>` : ''}${ev || b.done ? '' : `<button class="btn btn-quiet skip" ${to('skip')}>${b.started ? 'ขั้นนี้เสร็จแล้ว ไปต่อ' : 'ข้ามขั้นนี้'}</button>`}`;
+}
+DO.beat = async (v) => { const [i, a] = v.split(':'), x = /^\d+$/.test(a) ? +a : a, r = await act(...(i === 'e' ? ['EVENT_BEAT', { a: x }] : ['STORY_BEAT', { i: +i, a: x }])); if (r?.lines?.length) toast(r.lines.join(' / '), 'good'); if (x === 'skip' || ROOM.tale?.beats.find(b => b.i === TL().beat)?.done) TL().beat = null; draw(true); };
+const eventCard = () => { const e = ROOM.ev; return e ? `<article class="ev-card"><header>${ic(e.icon)}<div><small>อีเวนต์ ${h(e.kind)}</small><h3>${h(e.t)}</h3></div><button class="btn-ic" data-act="EVENT_CLOSE" aria-label="ปิดอีเวนต์" title="ปิดอีเวนต์">${ui('x')}</button></header>${beatSteps(e, true)}</article>` : ''; };
+
+// ------------------------------------------------------------------ แท็บ
+const fold = (k, title, body, n = '') => { const on = TL().open[k]; return `<section class="fold ${on ? 'on' : ''}"><button data-do="tlfold:${k}" aria-expanded="${!!on}"><b>${title}</b>${n !== '' ? `<small>${n}</small>` : ''}${ui(on ? 'chevron-down' : 'chevron-right')}</button>${on ? `<div>${body}</div>` : ''}</section>`; };
+const clockBox = (c, dm) => c ? `<div class="clock"><div><b>${h(c.n)}</b><small>${c.at} จาก ${c.max}</small>${dm ? `<button class="btn-ic" data-act="STORY_CLOCK" data-p="${P({ by: -1 })}" aria-label="ถอยหนึ่ง">${ui('minus')}</button><button class="btn-ic" data-act="STORY_CLOCK" data-p="${P({ by: 1 })}" aria-label="เดินหนึ่ง" title="กดเมื่อปาร์ตี้เสียเวลา">${ui('plus')}</button>` : ''}</div><i class="pips">${Array.from({ length: c.max }, (_, i) => `<i class="${i < c.at ? 'on' : ''}"></i>`).join('')}</i>${dm && c.at && c.last ? `<small>${h(c.last)}</small>` : ''}</div>` : '';
+function taleTab() {
+  const t = ROOM.tale, more = `<div class="row wrap gap8"><button class="btn" data-do="evrandom">${ui('dices')}สุ่มอีเวนต์</button><button class="btn" data-do="events">เลือกอีเวนต์เอง</button></div>`;
+  if (!t) return `${eventCard()}<h3>เรื่องพร้อมเล่น</h3><p class="hint">มีแมพ ตัวละคร บทให้อ่าน การทอย และตอนจบครบ กดตามปุ่มเข้มไปเรื่อย ๆ ก็เล่นจบเรื่องได้</p><ul class="tl-list">${(ROOM.tales?.stories || []).map(s => `<li><button data-do="storyinfo:${s.id}">${ic(s.icon)}<span><b>${h(s.name)}</b><small>${h(s.genre)}, ${h(s.time)}</small></span>${ui('chevron-right')}</button></li>`).join('')}</ul>${ROOM.ev ? '' : `<h3>อีเวนต์สำเร็จรูป</h3><p class="hint">เหตุการณ์สั้นจบใน 5 ถึง 15 นาที ใช้แทรกตอนเดินทางหรือเงียบเกินไป</p>${more}`}`;
+  const at = t.scenes.findIndex(s => s.id === t.at), hot = TL().beat ?? t.hot, st = TL();
+  if (t.over) return `${eventCard()}<article class="tl-end"><small>${h(t.name)}</small><h3>${h(t.over.name)}</h3><p class="read">${h(t.over.read)}</p>${t.over.after.length ? `<h4>หลังจากนั้น</h4><ul class="tl-after">${t.over.after.map(x => `<li>${h(x)}</li>`).join('')}</ul>` : ''}<p class="hint">เรื่องนี้มีตอนจบ ${t.over.n} แบบ รางวัลแจกให้ปาร์ตี้แล้ว</p><div class="row wrap gap8"><button class="btn btn-main" data-do="stories">เล่นเรื่องต่อไป</button><button class="btn" data-act="STORY_STOP">ปิดเรื่องนี้</button></div></article>${ROOM.ev ? '' : more}`;
+  const said = t.said, exitOk = t.hot === null;
+  return `${eventCard()}<header class="tl-top"><small>${h(t.name)}</small><h3>${h(t.scene)}</h3><select id="tl-jump" aria-label="ไปฉาก">${t.scenes.map((s, i) => `<option value="${h(s.id)}" ${s.id === t.at ? 'selected' : ''}>ฉาก ${i + 1} จาก ${t.scenes.length}: ${h(s.name)}${s.id !== t.at && s.seen ? ' (เล่นแล้ว)' : s.opt ? ' (ข้ามได้)' : ''}</option>`).join('')}</select></header>
+    ${t.away ? `<div class="slip"><p>ปาร์ตี้ไม่ได้อยู่บนแมพของฉากนี้</p><button class="btn" data-act="STORY_GO" data-p="${P({ to: t.at })}">พากลับมาฉากนี้</button></div>` : ''}${clockBox(t.clock, true)}
+    <p class="read ${said ? 'said' : ''}">${h(t.read)}</p><button class="btn ${said ? '' : 'btn-main'}" data-act="STORY_READ">${ui('megaphone')}${said ? 'ขึ้นจอผู้เล่นอีกครั้ง' : 'อ่านให้ผู้เล่นฟัง'}</button>${t.tip ? `<p class="dm-tip">${h(t.tip)}</p>` : ''}
+    <ol class="beats">${t.beats.map(b => { const on = b.i === hot && (said || TL().beat !== null || b.started); return `<li class="${b.done ? 'done' : ''} ${on ? 'on' : ''}"><button class="bt-h" data-do="bopen:${b.i}" aria-expanded="${on}"><i>${b.done ? ui('check') : ''}</i><b>${h(b.t)}</b></button>${on ? `<div class="bt-b">${beatSteps(b)}</div>` : ''}</li>`; }).join('')}</ol>
+    ${t.exits.length ? `<h3>ไปต่อ</h3><div class="bt-acts">${t.exits.map(e => `<button class="${exitOk ? 'main' : ''}" data-do="exit:${e.i}"><b>${ui(e.end ? 'check' : 'chevron-right')}${h(e.b)}</b>${e.note ? `<small>${h(e.note)}</small>` : ''}</button>`).join('')}</div>` : ''}
+    ${ROOM.ev ? '' : fold('ev', 'แทรกอีเวนต์', more)}
+    ${t.clues.length ? fold('clue', 'เบาะแส', `<ul class="clues">${t.clues.map(c => `<li class="${c.got ? 'got' : ''}"><label class="check"><input type="checkbox" ${c.got ? 'checked' : ''} data-clue="${h(c.id)}"> <span><b>${h(c.n)}</b><small>${h(c.t)}</small></span></label></li>`).join('')}</ul><p class="hint">ติ๊กเพื่อให้ผู้เล่นได้เบาะแสนั้น จะไปโผล่ในแท็บเบาะแสของเขา</p>`, `ได้แล้ว ${t.clues.filter(c => c.got).length} จาก ${t.clues.length}`) : ''}
+    ${t.cast.length ? fold('cast', 'ตัวละครในเรื่อง', `<ul class="cast">${t.cast.map(c => `<li><span class="face foe">${c.img ? `<img src="${img(c.img)}" alt="">` : ic(c.icon)}</span><div><b>${h(c.n)}</b><small>${h(c.role)}</small>${c.voice ? `<small>พูดแบบ ${h(c.voice)}</small>` : ''}${c.secret ? `<small class="secret">ความลับ: ${h(c.secret)}</small>` : ''}<button class="btn" data-do="castput:${h(c.id)}">${c.here ? 'ย้ายที่' : 'วางบนแมพ'}</button></div></li>`).join('')}</ul>`, `${t.cast.length} คน`) : ''}
+    ${t.truth || t.vars.length ? fold('truth', 'ความจริงของเรื่อง', `${t.truth ? `<p>${h(t.truth)}</p>` : ''}${t.vars.map(v => field(h(v.n), `<select data-tvar="${h(v.k)}" id="tv-${h(v.k)}" aria-label="${h(v.n)}">${v.of.map(o => `<option value="${h(o.id)}" ${o.id === v.v ? 'selected' : ''}>${h(o.n)}</option>`).join('')}</select>`)).join('')}`, 'DM เท่านั้น') : ''}
+    <div class="row wrap gap8"><button class="btn btn-quiet" data-do="stories">เปลี่ยนเรื่อง</button><button class="btn btn-quiet" data-act="STORY_STOP" data-ask="เลิกเล่นเรื่องนี้? แมพและตัวละครยังอยู่ครบ">เลิกเล่นเรื่องนี้</button></div>`;
+}
+// ผู้เล่นเห็นเฉพาะสิ่งที่หาเจอแล้ว
+const clueTab = () => { const t = ROOM.tale; return `${clockBox(t.clock)}<ul class="clues mine">${t.clues.map(c => `<li><b>${h(c.n)}</b><p>${h(c.t)}</p></li>`).join('') || '<li class="empty">ยังไม่เจอเบาะแส ลองสำรวจ ถามคน หรือพิมพ์บอก DM ว่าอยากดูอะไร</li>'}</ul>`; };
+Object.assign(DO, {
+  tlfold(k) { const o = TL().open; o[k] = !o[k]; draw(true); }, bopen(i) { const t = TL(), cur = t.beat ?? ROOM.tale.hot; t.beat = cur === +i ? -1 : +i; draw(true); },
+  async exit(i) { const e = ROOM.tale.exits.find(x => x.i === +i); if (!e || !leaveFight()) return; const r = await act('STORY_GO', { i: +i }); if (r) { TL().beat = null; draw(true); $('#rail-body').scrollTop = 0; setTimeout(() => BattleMap.center(), 250); } },
+  castput(id) { toast('คลิกบนแมพตรงที่จะให้ยืน'); BattleMap.setMode({ k: 'pick', go(_, x, y) { act('STORY_CAST', { id, x, y }); BattleMap.setMode(null); } }); },
+  taletab() { UI.rail = true; UI.tab = 'tale'; UI.panel = null; draw(true); requestAnimationFrame(() => BattleMap.fit()); },
+  stories() { UI.panel = null; openModal(`<h2>เรื่องพร้อมเล่น</h2><p>มีแมพ ตัวละคร บทให้อ่าน การทอย และตอนจบครบทุกเรื่อง แก้หรือข้ามอะไรก็ได้ระหว่างเล่น</p><div class="tales">${ROOM.tales.stories.map(s => `<button class="tale-c ${s.big ? 'big' : ''}" data-do="storyinfo:${s.id}"><span>${ic(s.icon)}</span><div><small>${h(s.genre)}</small><b>${h(s.name)}</b><p>${h(s.blurb)}</p><small>${h(s.level)}, ${h(s.time)}</small></div></button>`).join('')}</div>`, null, 'wide'); },
+  storyinfo(id) { const s = ROOM.tales.stories.find(x => x.id === id); if (!s) return; openModal(`<div class="tale-i"><header><span>${ic(s.icon)}</span><div><small>${h(s.genre)}, ${h(s.level)}, ${h(s.time)}</small><h2>${h(s.name)}</h2>${s.en ? `<small>${h(s.en)}</small>` : ''}</div></header><p>${h(s.blurb)}</p>${s.hook ? `<p class="dm-tip">${h(s.hook)}</p>` : ''}<dl class="facts"><div><dt>ฉาก</dt><dd>${s.scenes.length}</dd></div><div><dt>ตอนจบ</dt><dd>${s.ends} แบบ</dd></div>${s.clues ? `<div><dt>เบาะแส</dt><dd>${s.clues}</dd></div>` : ''}${s.cast ? `<div><dt>ตัวละครมีบทพูด</dt><dd>${s.cast} คน</dd></div>` : ''}</dl><ol class="tale-s">${s.scenes.map(n => `<li>${h(n)}</li>`).join('')}</ol><footer class="row gap8 end"><button class="btn" data-do="stories">ดูเรื่องอื่น</button><button class="btn btn-main btn-lg" data-do="storygo:${s.id}">เริ่มเรื่องนี้</button></footer></div>`, null, ''); },
+  async storygo(id) { if (ROOM.tale && !ROOM.tale.over && !confirm(`เลิกเล่น "${ROOM.tale.name}" แล้วเริ่มเรื่องใหม่?`)) return; if (!leaveFight()) return; if (ROOM.combat.active) await act('COMBAT_END'); if (await act('STORY_START', { id }, 'พร้อมแล้ว เริ่มจากอ่านบทให้ผู้เล่นฟัง')) { closeModal(); UI.tl = null; UI.mode = 'play'; DO.taletab(); setTimeout(() => BattleMap.center(), 300); } },
+  async evrandom(kind) { closeModal(); if (await act('EVENT_START', kind ? { kind } : { where: ROOM.tale ? undefined : ROOM.map.theme })) { DO.taletab(); $('#rail-body').scrollTop = 0; } },
+  async evgo(id) { if (await act('EVENT_START', { id })) { closeModal(); DO.taletab(); $('#rail-body').scrollTop = 0; } },
+  events() { UI.evq = { kind: '', q: '' }; openModal('<div id="evs"></div>', null, 'wide'); evList(); },
+  evkind(k) { UI.evq.kind = k; evList(); },
+});
+function evList() {
+  const el = $('#evs'), q = UI.evq; if (!el) return; const all = ROOM.tales.events, l = all.filter(e => (!q.kind || e.kind === q.kind) && (!q.q || (e.name + e.sum).includes(q.q.trim())));
+  if (!el.firstChild) el.innerHTML = `<h2>อีเวนต์สำเร็จรูป</h2><div class="row wrap gap8 ev-f"></div><ul class="ev-l"></ul>`;
+  const f = el.querySelector('.ev-f'), was = document.activeElement?.id === 'i-evq-q'; if (!was) f.innerHTML = `<div class="seg wrap">${[''].concat(EV_KINDS()).map(k => `<button class="${q.kind === k ? 'active' : ''}" data-do="evkind:${h(k)}">${h(k || 'ทั้งหมด')}</button>`).join('')}</div>${inp('evq.q', { ph: 'ค้นหา', live: 'evs', label: 'ค้นหาอีเวนต์' })}<button class="btn btn-main" data-do="evrandom:${h(q.kind)}">${ui('dices')}สุ่ม${q.kind ? `แบบ${h(q.kind)}` : 'ให้เลย'}</button>`;
+  el.querySelector('.ev-l').innerHTML = l.map(e => `<li><button data-do="evgo:${h(e.id)}">${ic(e.icon)}<span><b>${h(e.name)}</b><small>${h(e.kind)}${e.fight ? ', มีการต่อสู้' : ''}</small><p>${h(e.sum)}</p></span></button></li>`).join('') || '<li class="empty">ไม่พบอีเวนต์แบบนี้</li>';
+}
+LIVE.evs = evList;
+
+// ------------------------------------------------------------------ แมพสำเร็จรูป: เลือกจากภาพ แล้วพาปาร์ตี้ไปหรือเปิดแก้ก่อน
+function placeBox() {
+  const q = UI.pl, el = $('#pls'), all = ROOM.tales.places, p = all.find(x => x.id === q.id); if (!el) return;
+  paint(el, p ? `<div class="pl-1"><img src="${img(p.bg)}" alt="ภาพแมพ${h(p.n)}"><section><small>${h(p.kind)}, ${p.w} × ${p.h} ช่อง</small><h2>${h(p.n)}</h2><p class="hint">กำแพง ประตู และไฟใช้งานได้เลย</p>${tick('pl.dark', 'มืด เห็นแค่ใกล้ตัวและใกล้ไฟ')}${tick('pl.fog', 'ซ่อนส่วนที่ผู้เล่นยังไม่ได้ไป')}${tick('pl.foes', 'วางมอนสเตอร์ให้พอดีกับปาร์ตี้')}<button class="btn btn-main btn-lg w100" data-do="placego">พาปาร์ตี้ไปที่นี่</button><button class="btn w100" data-do="placego:1">เปิดแก้ในห้องสร้างก่อน</button><button class="btn btn-quiet w100" data-do="placeone:">ดูแมพอื่น</button></section></div>`
+    : `<h2>แมพสำเร็จรูป</h2>${seg('pl.k', [['', `ทั้งหมด ${all.length}`]].concat([...new Set(all.map(x => x.kind))].map(k => [k, k])), 'wrap')}<div class="pl-l">${all.filter(x => !q.k || x.kind === q.k).map(x => `<button data-do="placeone:${x.id}"><img src="${thumb(x.bg)}" alt="" loading="lazy" width="360" height="240"><b>${h(x.n)}</b></button>`).join('')}</div>`);
+}
+Object.assign(DO, {
+  places() { UI.panel = null; UI.pl = { k: UI.pl?.k || '', id: null }; openModal('<div id="pls"></div>', placeBox, 'wide'); },
+  placeone(id) { const p = ROOM.tales.places.find(x => x.id === id), box = $('#modal .modal-box'); if (p) UI.pl.y = box.scrollTop; Object.assign(UI.pl, { id: id || null, dark: p?.light === 'dark', fog: !!p && p.fog !== false && !ROOM.casual, foes: false }); placeBox(); box.scrollTop = p ? 0 : UI.pl.y || 0; },
+  async placego(stay) {
+    const q = UI.pl; if (!stay && !leaveFight()) return; const r = await act('MAP_PLACE', { id: q.id, dark: q.dark, fog: q.fog, foes: q.foes, stay: !!stay }, stay ? 'เปิดแมพแล้ว แก้ให้พอใจก่อนค่อยพาปาร์ตี้มา' : undefined); if (!r?.id) return; closeModal();
+    if (stay) { if (UI.mode !== 'studio') DO.mode('studio'); UI.st.newMap = false; DO.openscene(r.id); } else { if (UI.mode === 'studio') DO.mode('play'); draw(true); setTimeout(() => BattleMap.center(), 250); }
+  },
+});
+document.addEventListener('change', e => { const t = e.target; if (t.id === 'tl-jump') { if (!leaveFight()) return draw(true); act('STORY_GO', { to: t.value }).then(() => { t.blur(); TL().beat = null; draw(true); setTimeout(() => BattleMap.center(), 250); }); } if (t.dataset.clue) act('STORY_CLUE', { id: t.dataset.clue }); if (t.dataset.tvar) act('STORY_VAR', { k: t.dataset.tvar, v: t.value }); });
+
+// ------------------------------------------------------------------ ร้านตามธีม และสมบัติสุ่ม
+const shopPicker = () => { const at = ROOM.shopAt || 'own', l = ROOM.tales?.shops || [], s = l.find(x => x.id === at); return `${field('ของในร้าน', `<div class="shops"><button class="${at === 'own' ? 'on' : ''}" data-act="SHOP_SET" data-p="${P({ id: 'own' })}">${ic('swap-bag')}<b>ร้านของคุณ</b></button>${l.map(x => `<button class="${at === x.id ? 'on' : ''}" data-act="SHOP_SET" data-p="${P({ id: x.id })}">${ic(x.icon)}<b>${h(x.name)}</b></button>`).join('')}</div>`)}${s ? `<p class="hint">${h(s.blurb)} มีของ ${s.n} อย่าง</p>` : ''}`; };
+const lootBox = () => `<h3>สุ่มสมบัติ</h3><p class="hint">ของดีขึ้นตามเลเวล ใส่กระเป๋าให้ปาร์ตี้เลย</p><div class="row wrap gap8">${[['small', 'ค้นตัวศัตรู'], ['chest', 'หีบสมบัติ'], ['boss', 'สมบัติบอส']].map(([k, t]) => `<button class="btn" data-do="loot:${k}">${t}</button>`).join('')}</div>`;
+DO.loot = async (kind) => { const r = await act('LOOT_ROLL', { kind }); if (r?.lines) toast(r.lines.join(' / '), 'gold'); };
+
+// ------------------------------------------------------------------ เลเวลอัป
+function lvDraw() {
+  const c = myChar(), el = $('#lv'); if (!el) return; if (!(c?.pick > 0)) { closeModal(); return toast('เลือกครบแล้ว', 'good'); }
+  const l = Rules.featsFor(c), row = (f) => `<button data-act="LEVEL_PICK" data-ask="เลือก ${h(f.n)}? เปลี่ยนทีหลังไม่ได้" data-p="${P({ feat: f.k })}">${ic(f.icon)}<span><b>${h(f.n)}</b><small>${h(f.d)}</small></span></button>`;
+  el.innerHTML = `<h2>เลเวล ${c.level} แล้ว</h2><p>เลือกได้ ${c.pick} อย่าง ทุกอย่างระบบคิดผลให้เอง ไม่ต้องจำ</p><h3>เหมาะกับ${h(c.charClass)}</h3><div class="feats">${l.slice(0, 4).map(row).join('')}</div><h3>หรือเพิ่มค่าพลัง 2 แต้ม</h3><div class="row wrap gap8">${G.STATS.map(s => `<button class="btn" data-act="LEVEL_PICK" data-ask="เพิ่ม${h(STAT_WORD[s])} 2 แต้ม? เปลี่ยนทีหลังไม่ได้" data-p="${P({ stat: s })}" ${c.stats[s] >= 20 ? 'disabled' : ''}>${STAT_WORD[s]} ${c.stats[s]} เป็น ${Math.min(20, c.stats[s] + 2)}</button>`).join('')}</div>${l.length > 4 ? `<h3>พรสวรรค์อื่น</h3><div class="feats">${l.slice(4).map(row).join('')}</div>` : ''}`;
+}
+DO.lvpick = () => openModal('<div id="lv"></div>', lvDraw, 'wide');
+
+// ------------------------------------------------------------------ ความยากของศึก
+const foesOut = () => ROOM.monsters.filter(m => !m.away && !m.down && !m.ally), fightGauge = () => Rules.gauge(levels(), foesOut().reduce((a, m) => a + (m.xp || 0), 0));
+const fightPanel = () => { const g = fightGauge(), n = foesOut().length, [a, b, c] = Rules.budget(levels().length ? levels() : [1]); return `<div class="panel fight-p"><header><b>ก่อนเริ่มต่อสู้</b><button class="btn-ic" data-set="panel=null" aria-label="ปิด">${ui('x')}</button></header><div class="cols"><section><p class="odds">ศัตรู ${n} ตัวบนแมพนี้ <b>${g.n}</b></p><i class="gauge g${g.i}"><i style="width:${Math.min(100, Math.round(g.xp / (c * 1.4) * 100))}%"></i></i><p class="hint">รวม ${g.xp} XP สำหรับปาร์ตี้นี้ ง่ายคือราว ${a} พอดีคือ ${b} และโหดคือ ${c} ศัตรูที่ถูกซ่อนไว้นับรวมด้วย</p></section>
+    <section>${field('ใครไม่ทันตั้งตัว', seg('sur', [['', 'รู้ตัวกันหมด'], ['foes', 'ศัตรูไม่ทันตั้งตัว'], ['party', 'ปาร์ตี้โดนซุ่ม']], 'wrap'))}<p class="hint">คนที่ไม่ทันตั้งตัวทอยลำดับแบบเสียเปรียบ</p></section></div><footer><button class="btn btn-main btn-lg" data-do="fight">เริ่มต่อสู้</button></footer></div>`; };
+DO.fight = async () => { const r = await act('COMBAT_START', UI.sur ? { surprise: UI.sur } : {}); if (r) { UI.sur = ''; UI.panel = null; draw(true); } };
+const lvText = (n) => ({ .125: '1/8', .25: '1/4', .5: '1/2' })[n] || String(n ?? '');
+const affText = (m) => [['res', 'ทน'], ['vul', 'แพ้'], ['imm', 'ไม่โดน']].map(([k, t]) => m[k]?.length ? `<div><dt>${t}</dt><dd>${m[k].map(x => h(Rules.TYPES[x] || x)).join(', ')}</dd></div>` : '').join('');
+const foeFacts = (m) => { const tr = (m.tr || []).map(k => Rules.TRAITS[k]).filter(Boolean), mv = m.moves || [], x = [m.multi > 1 && `ตี ${m.multi} ครั้งต่อเทิร์น`, m.regen && `ฟื้น ${m.regen} HP ทุกเทิร์น`, m.leg && `ฝืนต้านคาถาได้ ${m.legLeft ?? m.leg} ครั้ง`, m.la && `ท่าบอสแทรก ${m.laLeft ?? m.la} ครั้งต่อรอบ`, m.on?.n && `ตีโดนแล้ว${m.on.n}`].filter(Boolean); const a = affText(m); return !a && !tr.length && !mv.length && !x.length ? '' : `<dl class="facts long foe-facts">${a}${x.length ? `<div><dt>พิเศษ</dt><dd>${h(x.join(', '))}</dd></div>` : ''}${tr.map(([n, d]) => `<div><dt>${h(n)}</dt><dd>${h(d)}</dd></div>`).join('')}${mv.length ? `<div><dt>ท่า</dt><dd>${mv.map(s => `${h(s.n)} (${h(cardMeta(s))})`).join(', ')}</dd></div>` : ''}</dl>`; };

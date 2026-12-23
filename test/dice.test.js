@@ -14,18 +14,27 @@ const ok = (name, cond, info = '') => { console.log(`${cond ? 'PASS' : 'FAIL'}  
 const CRIT = { 3: 16.27, 4: 18.47, 5: 20.52, 7: 24.32, 9: 27.88, 11: 31.26, 19: 43.82, 99: 148.23 };
 
 console.log('--- Fairness (chi-square, p = 0.001) ---');
-for (const s of [4, 5, 6, 8, 10, 12, 20, 100]) {
+// ลูกเต๋าที่เที่ยงจริงยังพลาดเกณฑ์นี้ได้ 1 ใน 1,000 ต่อการทดสอบหนึ่งครั้ง ถ้าพลาดจึงทอยชุดใหม่อีกรอบ ต้องพลาดทั้งสองรอบถึงนับว่าไม่เที่ยง
+function fairness(s, roll) {
   const N = s * 30000;
   const counts = new Array(s + 1).fill(0);
-  for (let i = 0; i < N; i++) counts[rand(s)]++;
+  for (let i = 0; i < N; i++) counts[roll(s)]++;
   const exp = N / s;
   let chi = 0, minF = 1, maxF = 0;
   for (let f = 1; f <= s; f++) {
     chi += (counts[f] - exp) ** 2 / exp;
     minF = Math.min(minF, counts[f] / N); maxF = Math.max(maxF, counts[f] / N);
   }
-  ok(`d${s} is uniform`, chi < CRIT[s - 1] && counts[0] === 0,
-    `${N.toLocaleString()} rolls · chi²=${chi.toFixed(1)} (limit ${CRIT[s - 1]}) · each face ${(minF * 100).toFixed(2)}–${(maxF * 100).toFixed(2)}% (ideal ${(100 / s).toFixed(2)}%)`);
+  return { pass: chi < CRIT[s - 1] && counts[0] === 0, info: `${N.toLocaleString()} rolls · chi²=${chi.toFixed(1)} (limit ${CRIT[s - 1]}) · each face ${(minF * 100).toFixed(2)}–${(maxF * 100).toFixed(2)}% (ideal ${(100 / s).toFixed(2)}%)` };
+}
+for (const s of [4, 5, 6, 8, 10, 12, 20, 100]) {
+  let r = fairness(s, rand); if (!r.pass) { console.log(`      d${s} รอบแรกพลาด ทอยใหม่  ${r.info}`); r = fairness(s, rand); }
+  ok(`d${s} is uniform`, r.pass, r.info);
+}
+// ตัวตรวจต้องจับลูกเต๋าถ่วงได้ทุกรอบ: หน้า 20 ออกบ่อยกว่าปกติราว 10%
+{
+  const loaded = (s) => { const f = rand(s); return f !== s && rand(190) === 1 ? s : f; };
+  ok('a loaded d20 is caught both times', !fairness(20, loaded).pass && !fairness(20, loaded).pass);
 }
 
 console.log('\n--- Exact probability math ---');

@@ -3,3 +3,6 @@ npm-debug.log*
 .DS_Store
 data/
 screenshots/
+
+# รหัสจริงของบัญชีทดสอบ ห้ามขึ้น GitHub
+*.local.md

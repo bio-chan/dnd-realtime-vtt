@@ -8,4 +8,5 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
-
+      - key: DM_PASSWORD
+        sync: false

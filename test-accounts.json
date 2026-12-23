@@ -1,0 +1,20 @@
+[
+  {
+    "username": "gm",
+    "role": "dm",
+    "salt": "eba3618052e6c3d408830d00676822c0",
+    "hash": "1f539a30f61bf34514fd22fa532c55e5bf674ffbd061aa470a4a9dceebb980cf2fcd1ba556edf786af2f941bd620a14e415bd054ef96cccaa0f6c14c41a58325"
+  },
+  {
+    "username": "player1",
+    "role": "player",
+    "salt": "de18c51957ac99a0a989e4e778784751",
+    "hash": "23c524397006be5d1685a0d2ee3f1fd661b03d1b16308335f57477c1494a7664a96235ef803cf0c8fb833fe42855c85bd38a00fc1b515af0c0be5c57ff09ccfd"
+  },
+  {
+    "username": "player2",
+    "role": "player",
+    "salt": "133966b2beb91b04a5814fc7c86dcbde",
+    "hash": "39f79ace28788e6e8751c71060dc17adaa84731fdbc85d99a4bc2f3b28ad4e1772b1eff8303359633580eca76e656142828d4810440fbb1b7ed2686ade4a0a69"
+  }
+]

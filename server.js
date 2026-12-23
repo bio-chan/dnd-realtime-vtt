@@ -5,7 +5,7 @@
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
-const path = require('path');
+const path = require('path'), os = require('os');
 const fs = require('fs');
 const crypto = require('crypto');
 
@@ -13,11 +13,14 @@ const PORT = process.env.PORT || 3000;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SEED_DM_USER = (process.env.DM_USERNAME || 'dm').toLowerCase();
-const SEED_DM_PASS = process.env.DM_PASSWORD || 'DungeonMaster2026';
+const HOME_PASS = 'DungeonMaster2026';      // รหัสนี้เปิดเผยอยู่ใน README จึงใช้ได้เฉพาะตอนเล่นในบ้าน
+// เกมที่อยู่บนเว็บจริง (ตั้ง DM_PASSWORD, NODE_ENV=production หรืออยู่บน Render) ไม่มี "คนหน้าเครื่อง" และห้ามใช้รหัสที่มากับเกม
+const ONLINE = process.env.HOST_MODE ? process.env.HOST_MODE !== '1' : !!(process.env.DM_PASSWORD || process.env.NODE_ENV === 'production' || process.env.RENDER);
+const ACCOUNTS_FILE = process.env.ACCOUNTS_FILE || path.join(__dirname, 'test-accounts.json');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: 2e6 });
+const io = new Server(server, { maxHttpBufferSize: 1e6 });
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------------------------------------------------------------- DB
@@ -46,11 +49,12 @@ const rand = (s) => crypto.randomInt(1, s + 1);
 const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 const int = (v, min, max, def) => { let n = parseInt(v, 10); if (isNaN(n)) n = def; return Math.max(min, Math.min(max, n)); };
 const STATS = ['STR', 'DEX', 'CON', 'INT', 'WIS', 'CHA'];
+const gl = (icon) => /^[a-z0-9-]*$/.test(icon || '') ? '' : icon + ' ';        // ไอคอนแบบชื่อภาพไม่ต้องพิมพ์ลงบันทึก
 const mod = (score) => Math.floor(((score || 10) - 10) / 2);
 const XP_TABLE = [0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000, 85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000];
 const levelFromXp = (xp) => { let l = 1; for (let i = 0; i < XP_TABLE.length; i++) if (xp >= XP_TABLE[i]) l = i + 1; return l; };
-const ITEM_TYPES = ['consumable', 'weapon', 'armor', 'shield', 'misc'];
-const MAX_PLAYERS = 8;
+const ITEM_TYPES = ['consumable', 'weapon', 'armor', 'shield', 'trinket', 'misc'];
+const MAX_PLAYERS = 8, Monsters = require('./content/monsters.js'), Items = require('./content/items.js');
 
 function hashPw(pw, salt = crypto.randomBytes(16).toString('hex')) {
     return { salt, hash: crypto.scryptSync(pw, salt, 64).toString('hex') };
@@ -66,13 +70,20 @@ function checkPw(pw, u) {
 const DiceMath = require('./public/dice-math.js');
 const parseDice = DiceMath.parse;
 const rollExpr = (expr) => DiceMath.roll(expr, rand);
+const Spells = require('./public/spells.js');
+const Rules = require('./public/rules.js');
 const validExpr = (e) => { const s = str(e, 30).replace(/\s+/g, ''); return s && parseDice(s) ? s : ''; };
 
 // ---- items
+// ของวิเศษ: hit = บวกโจมตีและดาเมจ, xd xt = ดาเมจพิเศษกับชนิด, res = ทนธาตุ, sv = บวกทอยป้องกัน, cast = ม้วนคาถา, buff = ดื่มแล้วได้สถานะ ใส่เฉพาะช่องที่มีค่า
+function magicOf(d) {
+    const o = {}, hit = int(d.hit, 0, 5, 0), sv = int(d.sv, 0, 5, 0), rar = int(d.rar, 0, 4, 0), xd = validExpr(d.xd);
+    if (hit) o.hit = hit; if (sv) o.sv = sv; if (rar) o.rar = rar; if (xd) { o.xd = xd; o.xt = Rules.TYPES[d.xt] ? d.xt : 'arcane'; } if (Rules.TYPES[d.res]) o.res = d.res; if (Rules.TYPES[d.dt]) o.dt = d.dt; if (d.cast) o.cast = str(d.cast, 40); if (d.buff) { o.buff = str(d.buff, 40); o.rounds = int(d.rounds, 0, 100, 10); } return o;
+}
 function cleanItem(d = {}) {
     return {
         name: str(d.name, 60) || 'ไอเทม',
-        icon: str(d.icon, 8) || '📦',
+        icon: str(d.icon, 32) || 'swap-bag',
         type: ITEM_TYPES.includes(d.type) ? d.type : 'misc',
         desc: str(d.desc, 300),
         price: int(d.price, 0, 1e7, 0),
@@ -80,6 +91,8 @@ function cleanItem(d = {}) {
         restoreSp: validExpr(d.restoreSp),
         damage: validExpr(d.damage),
         acBonus: int(d.acBonus, 0, 20, 0),
+        range: int(d.range, 0, 600, 0),       // ฟุต, 0 = เดาจากชื่ออาวุธ
+        ...magicOf(d),
     };
 }
 function invEntry(item, qty) {
@@ -98,13 +111,17 @@ function removeFromInv(ch, iuid, qty) {
     it.qty -= qty;
     if (it.qty <= 0) {
         ch.inventory = ch.inventory.filter(i => i.uid !== iuid);
-        for (const k of ['weapon', 'armor', 'shield']) if (ch.equipped[k] === iuid) ch.equipped[k] = null;
+        for (const k of ['weapon', 'armor', 'shield']) if (ch.equipped[k] === iuid) ch.equipped[k] = null; if (ch.equipped.worn) ch.equipped.worn = ch.equipped.worn.filter(u => u !== iuid);
     }
     return { ...it, qty };
 }
 const effectiveAC = (ch) => {
     let ac = ch.ac || 10;
     for (const k of ['armor', 'shield']) { const it = ch.inventory.find(i => i.uid === ch.equipped[k]); if (it) ac += it.acBonus || 0; }
+    for (const u of ch.equipped.worn || []) ac += ch.inventory.find(i => i.uid === u)?.acBonus || 0;
+    if (!ch.equipped.armor) { if (ch.classKey === 'barbarian') ac += Math.max(0, mod(ch.stats?.CON)); if (ch.classKey === 'monk') ac += Math.max(0, mod(ch.stats?.WIS)); if (ch.raceKey === 'lizardfolk') ac += 3; if (ch.raceKey === 'tortle') ac = Math.max(ac, 17); }
+    if (ch.raceKey === 'warforged') ac++; if (Rules.hasFeat(ch, 'stone')) ac++;
+    for (const re of [/Shielded/, /Hasted/]) if ((ch.statuses || []).some(s => re.test(s))) ac += 2;
     return ac;
 };
 
@@ -132,13 +149,15 @@ function defaultBestiary(shop) {
     const potion = shop.find(i => i.name === 'ยาฟื้นพลังชีวิต');
     const loot = (it, qty = 1) => ({ ...cleanItem(it), qty });
     return [
-        { name: 'ก็อบลิน', icon: '👺', hp: 7, ac: 15, atk: 4, dmg: '1d6+2', initMod: 2, xp: 50, gold: 5, loot: [loot(dagger)] },
-        { name: 'หมาป่า', icon: '🐺', hp: 11, ac: 13, atk: 4, dmg: '2d4+2', initMod: 2, xp: 50, gold: 0, loot: [] },
-        { name: 'โครงกระดูก', icon: '💀', hp: 13, ac: 13, atk: 4, dmg: '1d6+2', initMod: 2, xp: 50, gold: 3, loot: [] },
-        { name: 'โจรป่า', icon: '🥷', hp: 11, ac: 12, atk: 3, dmg: '1d6+1', initMod: 1, xp: 25, gold: 15, loot: [loot(potion)] },
-        { name: 'ออร์ค', icon: '👹', hp: 15, ac: 13, atk: 5, dmg: '1d12+3', initMod: 1, xp: 100, gold: 10, loot: [] },
-        { name: 'โอเกอร์', icon: '🧌', hp: 59, ac: 11, atk: 6, dmg: '2d8+4', initMod: -1, xp: 450, gold: 50, loot: [loot(potion, 2)] },
-        { name: 'มังกรหนุ่มสีแดง', icon: '🐉', hp: 178, ac: 18, atk: 10, dmg: '2d10+6', initMod: 0, xp: 5900, gold: 1000, loot: [] },
+        { name: 'ก็อบลิน', speed: 30, range: 5, size: 1, icon: '👺', hp: 7, ac: 15, atk: 4, dmg: '1d6+2', initMod: 2, xp: 50, gold: 5, loot: [loot(dagger)] },
+        { name: 'หมาป่า', speed: 40, range: 5, size: 1, icon: '🐺', hp: 11, ac: 13, atk: 4, dmg: '2d4+2', initMod: 2, xp: 50, gold: 0, loot: [] },
+        { name: 'โครงกระดูก', speed: 30, range: 80, size: 1, icon: '💀', hp: 13, ac: 13, atk: 4, dmg: '1d6+2', initMod: 2, xp: 50, gold: 3, loot: [] },
+        { name: 'โจรป่า', speed: 30, range: 5, size: 1, icon: '🥷', hp: 11, ac: 12, atk: 3, dmg: '1d6+1', initMod: 1, xp: 25, gold: 15, loot: [loot(potion)] },
+        { name: 'ออร์ค', speed: 30, range: 5, size: 1, icon: '👹', hp: 15, ac: 13, atk: 5, dmg: '1d12+3', initMod: 1, xp: 100, gold: 10, loot: [] },
+        { name: 'โอเกอร์', speed: 40, range: 5, size: 2, icon: '🧌', hp: 59, ac: 11, atk: 6, dmg: '2d8+4', initMod: -1, xp: 450, gold: 50, loot: [loot(potion, 2)] },
+        { name: 'มังกรหนุ่มสีแดง', speed: 40, range: 10, size: 2, icon: '🐉', hp: 178, ac: 18, atk: 10, dmg: '2d10+6', initMod: 0, xp: 5900, gold: 1000, loot: [] },
+        { name: 'สไลม์', speed: 20, range: 5, size: 1, icon: 'slime', hp: 22, ac: 8, atk: 3, dmg: '1d6+1', initMod: -2, xp: 50, gold: 1, loot: [] },
+        { name: 'พ่อค้าเร่', speed: 30, range: 5, size: 1, icon: 'swap-bag', hp: 9, ac: 11, atk: 2, dmg: '1d4', initMod: 0, xp: 0, gold: 30, loot: [loot(potion)] },
     ].map(m => ({ id: uid('b'), img: null, notes: '', ...m }));
 }
 function newCharacter() {
@@ -149,7 +168,7 @@ function newCharacter() {
         stats: { ...s }, statsBase: { ...s }, ac: 10, speed: '30ft',
         hp: 10, maxHp: 10, sp: 10, maxSp: 10, xp: 0, gold: 0,
         inventory: [], equipped: { weapon: null, armor: null, shield: null },
-        statuses: [], deathSaves: { s: 0, f: 0 },
+        statuses: [], deathSaves: { s: 0, f: 0 }, lvl: 1, feats: [], pick: 0,
     };
 }
 function makeUser(username, password, role) {
@@ -158,57 +177,95 @@ function makeUser(username, password, role) {
     if (role === 'dm') ensureDmData(u);
     return u;
 }
+const ART_OF = { 'ก็อบลิน': 'goblin', 'หมาป่า': 'wolf', 'โครงกระดูก': 'skeleton', 'โจรป่า': 'bandit', 'ออร์ค': 'orc', 'โอเกอร์': 'ogre', 'มังกรหนุ่มสีแดง': 'dragon', 'สไลม์': 'slime', 'พ่อค้าเร่': 'merchant' };
 function ensureDmData(u) {
     if (!u.shop) u.shop = defaultShop();
     if (!u.bestiary) u.bestiary = defaultBestiary(u.shop);
+    for (const b of u.bestiary) if (b.look === undefined && !b.img && ART_OF[b.name]) b.look = { img: 'art:' + ART_OF[b.name], style: 'stand', scale: 1, flip: b.name === 'หมาป่า' };      // ใส่ให้เฉพาะตัวที่มากับเกมและยังไม่เคยตั้งรูป
     if (u.sellRate === undefined) u.sellRate = 0.5;
+    if (!u.spells) u.spells = Spells.DEFAULTS.map(s => ({ ...s }));
+    if ((u.pack || 0) < 5) packFive(u);
+}
+// ของใหม่ที่มากับเกม: เติมให้ครั้งเดียว ไม่ทับของที่ DM แก้ไว้ และไม่เอาตัวที่ DM ลบกลับมาอีก
+function packFive(u) {
+    for (const b of u.bestiary) { const q = Monsters.UPGRADE[b.name]; if (q && !b.st) for (const [k, v] of Object.entries(q)) if (b[k] === undefined || (k === 'speed' && b.speed === 40)) b[k] = structuredClone(v); }
+    const have = new Set(u.bestiary.map(b => b.name)); for (const m of Monsters.list) if (!have.has(m.name)) u.bestiary.push({ id: uid('b'), notes: '', ...structuredClone(m) });
+    for (const d of Spells.DEFAULTS) { const old = u.spells.find(s => s.id === d.id || s.n === d.n); if (!old) u.spells.push({ ...d }); else for (const k of ['dt', 'up', 'conc', 're', 'cure', 'temp']) if (old[k] === undefined && d[k] !== undefined) old[k] = d[k]; }
+    u.pack = 5;
+}
+// ร้านสำเร็จรูป: เก็บของร้านเดิมไว้เสมอ สลับกลับมาแล้วของที่ DM แก้ไว้ยังอยู่ครบ
+function stockShop(u, s, add) {
+    const base = defaultShop(), items = (s.items || []).map(n => Items.find(n) || base.find(i => i.name === n)).filter(Boolean).map(i => ({ id: uid('s'), ...cleanItem(i), stock: -1 }));
+    if (add) { const have = new Set(u.shop.map(i => i.name)); u.shop.push(...items.filter(i => !have.has(i.name))); return; }
+    const now = u.shopAt || 'own'; if (now === s.id) return; (u.shops = u.shops || {})[now] = { shop: u.shop, name: u.shopName }; const saved = u.shops[s.id]; u.shop = saved?.shop || items; u.shopName = saved ? saved.name : s.name; u.shopAt = s.id; delete u.shops[s.id];
+}
+
+// บัญชีสำหรับเข้าไปลองเกมบนเว็บจริง ในไฟล์มีแต่ค่าที่เข้ารหัสแล้ว รหัสจริงอยู่ในเครื่องคนทำ (ดู tools/make-accounts.js)
+// ถ้ามีคนอื่นใช้ชื่อนั้นอยู่ก่อนแล้วจะไม่แตะ จะได้ไม่เผลอให้ยศ DM กับคนแปลกหน้า
+function seedAccounts() {
+    let list = []; try { list = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') console.error('อ่านบัญชีทดสอบไม่สำเร็จ:', e.message); }
+    let ready = 0;
+    for (const { username, role, salt, hash } of list) {
+        const key = username.toLowerCase(), old = db.users[key]; if (old && !old.fromFile) { console.error(`ข้ามบัญชีทดสอบ ${username}: มีคนใช้ชื่อนี้แล้ว`); continue; }
+        if (!old) db.users[key] = { ...makeUser(username, crypto.randomBytes(8).toString('hex'), role), isSeed: role === 'dm' };
+        if (old?.fromFile !== hash) Object.assign(db.users[key], { salt, hash, fromFile: hash });
+        ready++;
+    }
+    console.log(`บัญชีทดสอบพร้อมใช้ ${ready} บัญชี`);
 }
 
 function seed() {
+    // บนเว็บจริงถ้าไม่ได้ตั้ง DM_PASSWORD จะจองชื่อนี้ไว้ด้วยรหัสสุ่มที่ไม่มีใครรู้ แล้วเข้าด้วยบัญชีใน test-accounts.json แทน
+    const pass = process.env.DM_PASSWORD || (ONLINE ? crypto.randomBytes(24).toString('hex') : HOME_PASS);
     if (!db.users[SEED_DM_USER]) {
-        db.users[SEED_DM_USER] = makeUser(SEED_DM_USER, SEED_DM_PASS, 'dm');
-        console.log(`สร้างบัญชี DM เริ่มต้น: ${SEED_DM_USER} / ${SEED_DM_PASS}`);
-    }
+        db.users[SEED_DM_USER] = makeUser(SEED_DM_USER, pass, 'dm');
+        console.log(ONLINE ? `สร้างบัญชี DM หลัก: ${SEED_DM_USER}` : `สร้างบัญชี DM เริ่มต้น: ${SEED_DM_USER} / ${pass}`);
+    } else if (ONLINE && weakDm()) Object.assign(db.users[SEED_DM_USER], hashPw(pass));
+    if (ONLINE) seedAccounts();
     db.users[SEED_DM_USER].role = 'dm';
     db.users[SEED_DM_USER].isSeed = true;
     ensureDmData(db.users[SEED_DM_USER]);
-    for (const r of Object.values(db.rooms)) r.logs = (r.logs || []).slice(-150);
+    for (const u of Object.values(db.users)) if (u.role === 'dm') ensureDmData(u);
+    for (const r of Object.values(db.rooms)) { r.logs = (r.logs || []).slice(-150); if (r.combat?.active && !r.combat.res) r.combat.res = { moved: 0, dash: 0, disengage: false, acted: false, death: false }; }
     save();
 }
 
+const byLogin = (name) => { const k = String(name || '').toLowerCase(), u = Object.hasOwn(db.users, k) ? db.users[k] : null; return u && !u.guest ? u : Object.values(db.users).find(x => x.login === k) || null; };
 const U = (key) => db.users[String(key || '').toLowerCase()];
 const displayName = (key) => { const u = U(key); return u?.character?.name || u?.username || key; };
-const pubMe = (u) => ({ username: u.username, key: u.key, role: u.role, isSeed: !!u.isSeed, character: u.character ? charView(u.character, true) : null, hasCharacter: !!u.character });
+const pubMe = (u) => ({ username: u.username, key: u.key, role: u.role, guest: !!u.guest, isSeed: !!u.isSeed, character: u.character ? charView(u.character, true) : null, hasCharacter: !!u.character });
 
 function charView(c, full) {
     const lvl = levelFromXp(c.xp || 0);
-    const find = (k) => { const it = c.inventory.find(i => i.uid === c.equipped[k]); return it ? { uid: it.uid, name: it.name, icon: it.icon, damage: it.damage, acBonus: it.acBonus } : null; };
+    const find = (k) => { const it = c.inventory.find(i => i.uid === c.equipped[k]); return it ? { uid: it.uid, name: it.name, icon: it.icon, damage: it.damage, acBonus: it.acBonus, range: Spells.weaponRange(it), hit: it.hit, xd: it.xd, xt: it.xt, dt: k === 'weapon' ? Rules.typeOfWeapon(it) : undefined, rar: it.rar } : null; };
     const v = {
         name: c.name, race: c.race, raceKey: c.raceKey, charClass: c.charClass, classKey: c.classKey,
-        height: c.height, alignment: c.alignment, portrait: c.portrait,
+        height: c.height, alignment: c.alignment, portrait: c.portrait, look: c.look || null,
         skills: c.skills, ultimate: c.ultimate, background: c.background, pros: c.pros, cons: c.cons,
         stats: c.stats, statsBase: c.statsBase, baseAc: c.ac, ac: effectiveAC(c), speed: c.speed,
         hp: c.hp, maxHp: c.maxHp, sp: c.sp, maxSp: c.maxSp,
         xp: c.xp || 0, level: lvl, nextXp: XP_TABLE[lvl] ?? null, prof: 2 + Math.floor((lvl - 1) / 4),
-        statuses: c.statuses, deathSaves: c.deathSaves,
+        statuses: c.statuses, timers: c.timers, deathSaves: c.deathSaves,
         weapon: find('weapon'), armor: find('armor'), shield: find('shield'),
+        feats: c.feats || [], insp: !!c.insp, thp: c.thp || 0, conc: c.conc?.n || null, hd: c.hd ?? lvl, skillsOn: Rules.skillsOf(c), attacks: Rules.attacks(c, lvl), resist: Battle.guardOf({ type: 'player', obj: c, statuses: c.statuses }).res,
     };
-    if (full) { v.gold = c.gold; v.inventory = c.inventory; v.equipped = c.equipped; }
+    if (full) { v.pick = c.pick || 0; v.cards = c.cards || []; v.gold = c.gold; v.inventory = c.inventory; v.equipped = c.equipped; }
     return v;
 }
 
-function applyCharEdit(c, d, creating) {
+function applyCharEdit(c, d, creating, owner) {
     for (const f of ['name', 'race', 'charClass', 'height', 'alignment']) if (d[f] !== undefined) c[f] = str(d[f], 60);
     for (const f of ['raceKey', 'classKey']) if (d[f] !== undefined) c[f] = str(d[f], 20);
     for (const f of ['skills', 'ultimate', 'background', 'pros', 'cons']) if (d[f] !== undefined) c[f] = str(d[f], 1500);
     if (d.speed !== undefined) c.speed = str(d.speed, 20) || '30ft';
     if (d.portrait !== undefined) {
-        const p = d.portrait && db.images[d.portrait] ? d.portrait : null;
-        if (c.portrait && c.portrait !== p) delete db.images[c.portrait];
-        c.portrait = p;
+        const p = Images.has(d.portrait) ? d.portrait : null;
+        const old = c.portrait; c.portrait = p; if (old && old !== p) Images.drop(old, owner);
     }
+    if (d.look !== undefined) c.look = cleanLook(d.look);
     if (d.stats) for (const s of STATS) c.stats[s] = int(d.stats[s], 1, 30, c.stats[s]);
     if (d.statsBase) for (const s of STATS) c.statsBase[s] = int(d.statsBase[s], 1, 30, c.statsBase[s]);
+    else if (d.stats) c.statsBase = { ...c.stats };
     if (d.ac !== undefined) c.ac = int(d.ac, 0, 40, 10);
     if (d.maxHp !== undefined) { c.maxHp = int(d.maxHp, 1, 9999, 10); if (creating || c.hp > c.maxHp) c.hp = c.maxHp; }
     if (d.maxSp !== undefined) { c.maxSp = int(d.maxSp, 0, 9999, 10); if (creating || c.sp > c.maxSp) c.sp = c.maxSp; }
@@ -228,14 +285,7 @@ function applyCharEdit(c, d, creating) {
 }
 
 // ---------------------------------------------------------------- images
-app.get('/img/:id', (req, res) => {
-    const d = db.images[req.params.id];
-    const m = d && /^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/.exec(d);
-    if (!m) return res.status(404).end();
-    res.set('Content-Type', m[1]);
-    res.set('Cache-Control', 'public, max-age=31536000, immutable');
-    res.send(Buffer.from(m[2], 'base64'));
-});
+const Images = require('./images.js')({ app, db, dir: path.join(path.resolve(DATA_DIR), 'img'), uid, save, userOf: (t) => Object.hasOwn(db.sessions, t) ? U(db.sessions[t].user) : null });
 
 // ---------------------------------------------------------------- rooms
 function genCode() {
@@ -260,23 +310,24 @@ function monsterCond(m) {
     return p > 0.75 ? 'สมบูรณ์ดี' : p > 0.5 ? 'บาดเจ็บเล็กน้อย' : p > 0.25 ? 'บาดเจ็บหนัก' : 'ใกล้ตาย';
 }
 
-function roomView(room, me) {
+function roomView(room, me, editId) {
     const isDM = room.dm === me;
     const dmU = U(room.dm);
     const online = new Set(socketsIn(room.code).map(s => s.data.user));
     const party = room.members.filter(k => U(k)?.character).map(k => ({
-        key: k, username: U(k).username, online: online.has(k),
+        key: k, username: U(k).username, online: online.has(k), guest: isDM ? !!U(k).guest : undefined,
         char: charView(U(k).character, isDM || k === me),
     }));
-    const monsters = room.monsters.map(m => {
-        if (isDM) return m;
+    const monsters = room.monsters.filter(m => isDM || Battle.seenByParty(room, 'm:' + m.id)).map(m => {
+        if (isDM) return { ...m, away: Battle.elsewhere(room, m) };
         const show = m.revealHp;
-        return { id: m.id, name: m.name, icon: m.icon, img: m.img, ac: m.ac, statuses: m.statuses, down: m.down,
-            revealHp: show, hp: show ? m.hp : null, maxHp: show ? m.maxHp : null, cond: monsterCond(m) };
+        return { id: m.id, name: m.name, icon: m.icon, img: m.img, look: m.look, ac: m.ac, statuses: m.statuses, down: m.down, size: m.size || 1, ally: m.ally,
+            revealHp: show, hp: show ? m.hp : null, maxHp: show ? m.maxHp : null, cond: monsterCond(m)};
     });
     const order = room.combat.order.map(o => {
         if (o.type === 'player') return { ...o, name: displayName(o.id), init: room.init[o.id] ?? 0 };
         const m = room.monsters.find(x => x.id === o.id);
+        if (!isDM && m && !Battle.seenByParty(room, 'm:' + m.id)) return { ...o, name: '???', icon: '❔', down: m.down, init: m.initiative };
         return { ...o, name: m ? m.name : '???', icon: m?.icon, down: m?.down, init: m?.initiative ?? 0 };
     });
     return {
@@ -284,7 +335,8 @@ function roomView(room, me) {
         dm: { key: room.dm, name: dmU?.username || room.dm, online: online.has(room.dm) },
         party, monsters,
         combat: { ...room.combat, order },
-        action: actionView(room),
+        action: actionView(room), map: Battle.view(room, me, isDM, editId), ...Play.view(room, me, isDM), spells: dmU?.spells || [],
+        autoRules: room.autoRules, casual: !!room.casual, lan: isDM ? lanUrl() : undefined, autoMon: !!room.autoMon, lockMove: !!room.lockMove,
         event: room.event, shopOpen: room.shopOpen, lockTurns: room.lockTurns,
         shop: (isDM || room.shopOpen) ? (dmU?.shop || []) : [], sellRate: dmU?.sellRate ?? 0.5,
         shopName: dmU?.shopName || 'ร้านค้าของพ่อค้า',
@@ -292,21 +344,33 @@ function roomView(room, me) {
             const it = dmU?.shop.find(i => i.id === hg.itemId);
             return { key: k, name: displayName(k), item: it ? { id: it.id, name: it.name, icon: it.icon, price: it.price } : null, ...hg };
         }),
-        maxPlayers: MAX_PLAYERS,
+        maxPlayers: MAX_PLAYERS, hist: isDM ? History.view(room) : undefined, ...Stories.view(room, isDM), tales: isDM ? Stories.LIB : undefined, shopAt: isDM ? dmU?.shopAt || 'own' : undefined,
         bestiary: isDM ? (dmU?.bestiary || []) : undefined,
         logs: room.logs.filter(l => !l.secret || isDM || l.by === me).slice(-120),
     };
 }
 function broadcast(room) {
+    Battle.ensure(room); Battle.touch(room);
+    for (const m of Battle.joiners(room)) { rollInitMonster(m); room.combat.order.push({ type: 'monster', id: m.id }); sortOrderKeepCurrent(room); sys(room, `⚔️ ${m.name} เข้าร่วมการต่อสู้!`, 'bad'); }
+    const fx = Battle.takeFx(room);
+    for (const s of socketsIn(room.code)) send(room, s, fx);
     save();
-    for (const s of socketsIn(room.code)) s.emit('room', roomView(room, s.data.user));
+    Battle.schedule(room);
+}
+// s.data.watch = DM กำลังดูจอของผู้เล่นคนนี้ ('*' = จอรวมของโต๊ะ) ได้ข้อมูลเท่าที่ผู้เล่นคนนั้นเห็นจริง · s.data.edit = แผ่นแมพที่ DM เปิดแก้อยู่
+function send(room, s, fx) {
+    const w = s.data.watch, isDM = !w && s.data.user === room.dm, edit = isDM && s.data.edit && s.data.edit !== room.sceneId && room.scenes?.some(x => x.id === s.data.edit) ? s.data.edit : null;
+    const v = { ...roomView(room, w || s.data.user, edit), watch: w || undefined, fx: edit ? [] : Battle.filterFx(room, fx, isDM) };
+    // สมุดมอนสเตอร์ คาถา และเรื่องสำเร็จรูปก้อนใหญ่และแทบไม่เปลี่ยน ส่งซ้ำเฉพาะตอนที่มันเปลี่ยนจริง
+    if (s.data.lite) { const key = crypto.createHash('md5').update(JSON.stringify([v.spells, v.bestiary, isDM])).digest('hex'); if (s.data.libKey === key) { delete v.spells; delete v.bestiary; delete v.tales; v.lib = 'same'; } else s.data.libKey = key; }
+    s.emit('room', v);
 }
 function broadcastRoomsOfDm(dmKey) { for (const r of Object.values(db.rooms)) if (r.dm === dmKey) broadcast(r); }
 function broadcastRoomsWith(key) { for (const r of Object.values(db.rooms)) if (r.dm === key || r.members.includes(key)) broadcast(r); }
 function emitRoll(room, entry) {
     for (const s of socketsIn(room.code)) {
         const k = s.data.user;
-        if (!entry.secret || k === room.dm || k === entry.by) s.emit('rolled', entry);
+        if (!entry.secret || (!s.data.watch && (k === room.dm || k === entry.by))) s.emit('rolled', entry);
     }
 }
 function pushMe(key) { const u = U(key); if (!u) return; for (const [, s] of io.sockets.sockets) if (s.data.user === key) s.emit('me', pubMe(u)); }
@@ -333,29 +397,32 @@ function removeFromCombat(room, type, id) {
     if (idx < c.turn) c.turn--;
     if (c.turn >= c.order.length) c.turn = 0;
 }
-function rollInitPlayer(room, k) {
-    const ch = U(k)?.character; const r = rand(20); const v = r + mod(ch?.stats?.DEX);
+function rollInitPlayer(room, k, surprised) {
+    const ch = U(k)?.character, lvl = levelFromXp(ch?.xp || 0), alert = Rules.hasFeat(ch, 'alert'), slow = surprised && !alert, r = slow ? Math.min(rand(20), rand(20)) : rand(20);
+    const v = r + mod(ch?.stats?.DEX) + (alert ? 5 : 0) + (ch?.raceKey === 'harengon' ? Rules.profOf(lvl) : 0) - 2 * Rules.exhaustion(ch?.statuses);
     room.init[k] = v; return { r, v };
 }
-function rollInitMonster(m) { const r = rand(20); m.initiative = r + (m.initMod || 0); return { r, v: m.initiative }; }
+function rollInitMonster(m, surprised) { const r = surprised ? Math.min(rand(20), rand(20)) : rand(20); m.initiative = r + (m.initMod || 0); return { r, v: m.initiative }; }
 
 function advanceTurn(room, dir) {
     const c = room.combat; if (!c.active || !c.order.length) return;
     room.action = null;
+    const done = c.order[c.turn]; if (dir > 0) { Battle.turnEnd(room, done); if (done?.type === 'player' && room.autoMon) Battle.legend(room); }
     for (let i = 0; i < c.order.length; i++) {
         c.turn += dir;
         if (c.turn >= c.order.length) { c.turn = 0; c.round++; }
         if (c.turn < 0) { c.turn = c.order.length - 1; c.round = Math.max(1, c.round - 1); }
         const o = c.order[c.turn];
         if (o.type === 'monster' && room.monsters.find(m => m.id === o.id)?.down) continue;
-        if (o.type === 'player' && !room.members.includes(o.id)) continue;
+        if (o.type === 'player' && (!room.members.includes(o.id) || Battle.outOfFight(room, o))) continue;
         break;
     }
     const o = c.order[c.turn];
-    sys(room, `▶ รอบที่ ${c.round} — ตาของ ${o.type === 'player' ? displayName(o.id) : room.monsters.find(m => m.id === o.id)?.name}`, 'turn');
+    sys(room, `▶ รอบที่ ${c.round} — ตาของ ${o.type === 'player' ? displayName(o.id) : Battle.publicName(room, 'm:' + o.id)}`, 'turn');
+    Battle.turnStart(room, o);
 }
 
-// ---- step-by-step attack: d20 to hit vs DC, then damage dice (default d4)
+// ---- step-by-step attack (กติกาอยู่ใน battle.js)
 const fighterName = (room, o) => o.type === 'player' ? displayName(o.id) : (room.monsters.find(m => m.id === o.id)?.name || '???');
 function actionView(room) {
     const a = room.action; if (!a) return null;
@@ -364,50 +431,6 @@ function actionView(room) {
     if (a.target.type === 'monster') v.targetIcon = room.monsters.find(m => m.id === a.target.id)?.icon;
     return v;
 }
-function attackRollHit(room, u, isDM) {
-    const a = room.action;
-    const sign = a.bonus ? (a.bonus > 0 ? '+' + a.bonus : String(a.bonus)) : '';
-    const res = rollExpr('1d20' + sign);
-    const d = res.rolls[0].v;
-    const ok = d === 20 || (d !== 1 && res.total >= a.dc);
-    a.hit = { d, total: res.total, ok, nat20: d === 20, nat1: d === 1 };
-    a.stage = ok ? 'roll_dmg' : 'done';
-    const monster = a.actor.type === 'monster' ? room.monsters.find(m => m.id === a.actor.id) : null;
-    const e = addLog(room, {
-        kind: 'roll', by: u.key, name: fighterName(room, a.actor), icon: monster?.icon, isDM,
-        label: '1d20' + sign, rolls: res.rolls, mod: res.mod, total: res.total, sides: 20, mode: 'NORMAL',
-        reason: `โจมตี ${fighterName(room, a.target)} ด้วย ${a.using} · ต้องได้ ${a.dc}+`, secret: false,
-        nat20: d === 20, nat1: d === 1, note: ok ? (d === 20 ? 'NAT 20 โดนแน่นอน!' : 'โดน!') : (d === 1 ? 'NAT 1 พลาดแน่นอน' : 'พลาด ไม่โดน'),
-    });
-    emitRoll(room, e);
-}
-function attackRollDmg(room, u, isDM) {
-    const a = room.action;
-    const res = rollExpr(a.dmg); const dmg = Math.max(0, res.total);
-    let before, after;
-    if (a.target.type === 'monster') {
-        const m = room.monsters.find(x => x.id === a.target.id);
-        if (m) {
-            before = m.hp; m.hp = Math.max(0, m.hp - dmg); after = m.hp;
-            if (m.hp === 0 && !m.down) { m.down = true; sys(room, `⚔️ ${m.name} ถูกปราบแล้ว!`, 'gold'); }
-        }
-    } else {
-        const ch = U(a.target.id)?.character;
-        if (ch) { before = ch.hp; setPlayerHp(room, a.target.id, ch.hp - dmg); after = ch.hp; }
-    }
-    a.dmgResult = { total: dmg, before, after };
-    a.stage = 'done';
-    const monster = a.actor.type === 'monster' ? room.monsters.find(m => m.id === a.actor.id) : null;
-    const showHp = a.target.type === 'player' || room.monsters.find(m => m.id === a.target.id)?.revealHp;
-    const e = addLog(room, {
-        kind: 'roll', by: u.key, name: fighterName(room, a.actor), icon: monster?.icon, isDM,
-        label: a.dmg, rolls: res.rolls, mod: res.mod, total: dmg, sides: res.sides, mode: 'NORMAL',
-        reason: `ดาเมจใส่ ${fighterName(room, a.target)}`, secret: false, nat20: false, nat1: false,
-        note: before !== undefined ? (showHp ? `HP ${before} → ${after}` : `ทำดาเมจ ${dmg}`) : '',
-    });
-    emitRoll(room, e);
-}
-
 function setPlayerHp(room, k, hp) {
     const ch = U(k).character; const before = ch.hp;
     ch.hp = Math.max(0, Math.min(ch.maxHp, hp));
@@ -423,6 +446,91 @@ function setPlayerHp(room, k, hp) {
     }
 }
 
+function spawnMonster(room, tpl, near, where) {
+    const base = {
+        name: str(tpl.name, 60) || 'มอนสเตอร์', icon: str(tpl.icon, 32) || 'goblin-head', img: Images.has(tpl.img) ? tpl.img : null, look: cleanLook(tpl.look),
+        maxHp: int(tpl.hp, 1, 99999, 10), ac: int(tpl.ac, 0, 40, 10), atk: int(tpl.atk, -10, 30, 0),
+        dmg: validExpr(tpl.dmg) || '1d6', initMod: int(tpl.initMod, -10, 20, 0), ...bodyStats(tpl), ...beastX(tpl), notes: str(tpl.notes, 500),
+        xp: int(tpl.xp, 0, 1e7, 0), gold: int(tpl.gold, 0, 1e7, 0),
+        loot: Array.isArray(tpl.loot) ? tpl.loot.map(l => ({ ...cleanItem(l), qty: int(l.qty, 1, 999, 1) })) : [],
+    };
+    const used = room.monsters.filter(m => m.baseName === base.name).map(m => +(/ (\d+)$/.exec(m.name)?.[1] || 1));
+    const m = { id: uid('m'), baseName: base.name, ...base, name: used.length ? `${base.name} ${Math.max(...used) + 1}` : base.name,
+        hp: base.maxHp, statuses: [], revealHp: false, down: false, initiative: 0 }; if (m.leg) m.legLeft = m.leg; if (m.la) m.laLeft = m.la;
+    rollInitMonster(m); room.monsters.push(m);
+    const live = Battle.ensure(room), sc = where || live;
+    Battle.place(room, sc, 'm:' + m.id, near || { x: sc.w >> 1, y: sc.h >> 1 });
+    if (sc === live && !m.ally) addToCombat(room, 'monster', m.id);
+    return m;
+}
+// ที่อยู่ในวงแลน ให้ DM ที่เปิดเกมบนเครื่องตัวเองส่งลิงก์ให้เพื่อนในบ้านได้
+function lanUrl() { const a = Object.values(os.networkInterfaces()).flat().find(n => n && n.family === 'IPv4' && !n.internal && /^(192\.168|10|172\.(1[6-9]|2\d|3[01]))\./.test(n.address)); return a ? `http://${a.address}:${PORT}` : null; }
+function hpFx(room, id, d) { const e = Battle.ent(room, id), p = e && Battle.spot(room, e); if (p && d) Battle.fx(room, d < 0 ? { k: 'burst', id, ...p, style: 'slash', dmg: -d } : { k: 'heal', id, ...p, amount: d }); }
+// ความสามารถพิเศษของมอนสเตอร์ ใส่เฉพาะช่องที่มีค่า จะได้ไม่บวม
+function beastX(d) {
+    const o = {}; if (!d) return o; const types = (a) => (Array.isArray(a) ? a : []).filter(t => Rules.TYPES[t]).slice(0, 13), put = (k, v) => { if (Array.isArray(v) ? v.length : v) o[k] = v; };
+    put('lv', Math.max(0, Math.min(30, +d.lv || 0))); put('kind', str(d.kind, 20)); if (Array.isArray(d.st) && d.st.length === 6) o.st = d.st.map(v => int(v, -5, 15, 0)); put('sv', (Array.isArray(d.sv) ? d.sv : []).filter(s => STATS.includes(s)));
+    put('dt', Rules.TYPES[d.dt] ? d.dt : ''); const multi = int(d.multi, 1, 5, 1); if (multi > 1) o.multi = multi; for (const k of ['res', 'vul', 'imm', 'regenStop']) put(k, types(d[k])); put('immS', (Array.isArray(d.immS) ? d.immS : []).map(s => str(s, 30)).filter(Boolean).slice(0, 15));
+    put('tr', (Array.isArray(d.tr) ? d.tr : []).filter(k => Rules.TRAITS[k])); put('regen', int(d.regen, 0, 100, 0)); put('leg', int(d.leg, 0, 5, 0)); put('la', int(d.la, 0, 5, 0)); put('dc', int(d.dc, 0, 30, 0)); if (d.ally) o.ally = true;
+    if (d.on && typeof d.on === 'object') { const q = d.on, on = { n: str(q.n, 60), dmg: validExpr(q.dmg), dt: Rules.TYPES[q.dt] ? q.dt : '', save: STATS.includes(q.save) ? q.save : '', dc: int(q.dc, 0, 30, 0), half: !!q.half, status: str(q.status, 40), rounds: int(q.rounds, 0, 100, 0), re: !!q.re, push: int(q.push, 0, 6, 0), drain: !!q.drain }; if (on.dmg || on.status || on.push || on.drain) o.on = on; }
+    put('moves', (Array.isArray(d.moves) ? d.moves : []).slice(0, 6).map(q => ({ ...Battle.cleanSpell(q), id: /^[a-z0-9]{1,20}$/i.test(q.id || '') ? q.id : uid('mv'), rc: int(q.rc, 0, 9, 0), lvl: 1, cost: 0 }))); return o;
+}
+const bodyStats = (d) => ({ speed: int(d?.speed, 0, 200, 30), range: int(d?.range, 5, 600, 5), size: int(d?.size, 1, 4, 1) });
+// หน้าตาบนแมพ: เหรียญกลม หรือตัวยืนแบบโมเดลกระดาษ แยกจากรูปโปรไฟล์ได้
+function cleanLook(d) { return d && typeof d === 'object' ? { img: Images.has(d.img) ? d.img : null, style: d.style === 'stand' ? 'stand' : 'coin', scale: Math.round(Math.max(.6, Math.min(2.2, +d.scale || 1)) * 100) / 100, flip: !!d.flip } : null; }
+
+// ได้ XP แล้วเลเวลอัป: HP, SP และลูกเต๋าชีวิตขึ้นให้เอง ทุกเลเวลคู่ได้เลือกพรสวรรค์หรือค่าพลัง
+function gainXp(room, k, n) {
+    const ch = U(k)?.character; if (!ch) return; ch.lvl ??= levelFromXp(ch.xp || 0); ch.xp = Math.max(0, (ch.xp || 0) + n); const to = levelFromXp(ch.xp); let hp = 0, sp = 0, pick = 0; const from = ch.lvl;
+    while (ch.lvl < to) { ch.lvl++; const g = Rules.gainAt(ch); hp += g.hp; sp += g.sp; pick += Rules.picksAt(ch.lvl); if (ch.hd !== undefined) ch.hd++; } if (to === from || to < from) return;
+    ch.maxHp += hp; ch.hp = ch.hp > 0 ? ch.hp + hp : 0; ch.maxSp += sp; ch.sp += sp; ch.pick = (ch.pick || 0) + pick; const fresh = Spells.known(ch, U(room.dm)?.spells || []).filter(s => s.lvl > from && s.lvl <= to).map(s => s.n);
+    addLog(room, { kind: 'loot', text: `🌟 ${ch.name} เลเวลอัป! เป็นเลเวล ${to}`, lines: [`HP +${hp} SP +${sp}`, Rules.attacks(ch, to) > Rules.attacks(ch, from) && `โจมตีได้ ${Rules.attacks(ch, to)} ครั้งต่อเทิร์น`, fresh.length && `ท่าใหม่: ${fresh.join(', ')}`, pick && 'เลือกพรสวรรค์หรือค่าพลังได้แล้ว'].filter(Boolean) }); Battle.levelUp(room, k);
+}
+// พัก: จริงจังใช้ลูกเต๋าชีวิตฟื้น HP ตอนพักสั้น สบาย ๆ ฟื้น 30% เหมือนเดิม
+function rest(room, long) {
+    const lines = []; for (const k of room.members) {
+        const ch = U(k)?.character; if (!ch) continue; const lvl = levelFromXp(ch.xp || 0), before = ch.hp;
+        if (long) { ch.hp = ch.maxHp; ch.sp = ch.maxSp; ch.hd = lvl; delete ch.used; delete ch.thp; const ex = Rules.exhaustion(ch.statuses); ch.statuses = ch.statuses.filter(s => !/หมดสติ|Unconscious|Exhaustion|เหนื่อยล้า/.test(s)); if (ex > 1) ch.statuses.push(Rules.exhaustName(ex - 1)); if (Rules.hasFeat(ch, 'lucky')) ch.insp = true; }
+        else {
+            const wasDown = ch.hp <= 0; if (room.casual || wasDown) ch.hp = Math.min(ch.maxHp, ch.hp + Math.max(1, Math.floor(ch.maxHp * 0.3)));
+            if (!room.casual) { ch.hd ??= lvl; const die = Rules.hitDie(ch), con = mod(ch.stats.CON), avg = Math.max(1, die / 2 + .5 + con); let n = 0; while (ch.hd > 0 && ch.maxHp - ch.hp >= avg) { ch.hp = Math.min(ch.maxHp, ch.hp + Math.max(1, rand(die) + con)); ch.hd--; n++; } if (n) lines.push(`${ch.name} ใช้ลูกเต๋าชีวิต ${n} ลูก HP ${before} → ${ch.hp} (เหลือ ${ch.hd} ลูก)`); }
+            ch.sp = Math.min(ch.maxSp, ch.sp + Math.max(1, Math.floor(ch.maxSp * 0.3))); if (ch.hp > 0) ch.statuses = ch.statuses.filter(s => s !== 'หมดสติ');
+        }
+        ch.deathSaves = { s: 0, f: 0 };
+    }
+    const head = long ? '🌙 พักยาว (Long Rest) — ฟื้นฟู HP/SP เต็ม' : room.casual ? '🔥 พักสั้น (Short Rest) — ฟื้นฟู 30% HP/SP' : '🔥 พักสั้น (Short Rest) — ใช้ลูกเต๋าชีวิตฟื้น HP และฟื้น SP 30%'; if (lines.length) addLog(room, { kind: 'loot', text: head, lines }); else sys(room, head, 'good');
+}
+// เริ่มสู้ surprise: 'party' = ปาร์ตี้ไม่ทันตั้งตัว 'foes' = ศัตรูไม่ทันตั้งตัว (ทอยลำดับแบบเสียเปรียบ)
+function startFight(room, surprise) {
+    const lines = [], has = (k) => room.members.includes(k) && U(k)?.character; room.combat.order = [];
+    for (const k of room.members.filter(has)) { const r = rollInitPlayer(room, k, surprise === 'party'); room.combat.order.push({ type: 'player', id: k }); lines.push(`${displayName(k)}: ${r.v}`); }
+    for (const m of Battle.encounter(room)) { const r = rollInitMonster(m, surprise === 'foes'); room.combat.order.push({ type: 'monster', id: m.id }); lines.push(Battle.seenByParty(room, 'm:' + m.id) ? `${gl(m.icon)}${m.name}: ${r.v}` : `❔ ???: ${r.v}`); if (m.leg) m.legLeft = m.leg; if (m.la) m.laLeft = m.la; delete m.cd; }
+    if (!room.combat.order.length) return 'ยังไม่มีใครในห้องให้ต่อสู้'; Object.assign(room.combat, { active: true, round: 1, turn: 0, dodge: {}, reacted: {}, ready: {}, helped: {} }); room.combat.order.sort((a, b) => initFor(room, b) - initFor(room, a)); room.action = null;
+    addLog(room, { kind: 'loot', text: `⚔️ เริ่มการต่อสู้! ทอย Initiative${surprise === 'party' ? ' (ปาร์ตี้ไม่ทันตั้งตัว)' : surprise === 'foes' ? ' (ศัตรูไม่ทันตั้งตัว)' : ''}`, lines }); Battle.fx(room, { k: 'combat' }); Battle.turnStart(room, room.combat.order[0]);
+}
+const Battle = require('./battle.js')({ db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, effectiveAC, cleanItem, addToInv, addLog, sys, emitRoll, setPlayerHp, displayName, broadcast, socketsIn, advanceTurn, removeFromCombat, spawnMonster, gl, hasImg: Images.has, cleanLook, gainXp });
+const Play = require('./freeplay.js')({ db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, addLog, sys, emitRoll, displayName, onCall: (room, c) => Stories.onCall(room, c) }, Battle);
+const Stories = require('./stories.js')({ U, uid, int, str, rand, validExpr, rollExpr, levelFromXp, cleanItem, addToInv, addLog, sys, displayName, spawnMonster, startFight, gainXp, rest, defaultShop, defaultBestiary, stockShop, addToCombat, removeFromCombat, XP_TABLE }, Battle, Play);
+
+const NAME_OK = /^[A-Za-z0-9_฀-๿]{3,24}$/;
+const netView = () => { const t = tunnel?.state || { on: false, state: 'off' }; return { ...t, weak: weakDm() }; };
+// ---------------------------------------------------------------- ใครอยู่หน้าเครื่องจริง ใครมาจากอินเทอร์เน็ต
+// เครื่องที่เปิดเกมไว้ใช้พอร์ตปกติ ส่วนคนที่มาทางลิงก์อินเทอร์เน็ตถูกส่งเข้าพอร์ตแยก จึงปลอมเป็นเจ้าของเครื่องไม่ได้
+const outside = http.createServer(app); io.attach(outside, { maxHttpBufferSize: 1e6 });
+const History = require('./history.js')({ charOf: (k) => U(k)?.character, addToCombat, removeFromCombat });
+const Tunnel = require('./tunnel.js'); let tunnel = null;
+function openOutside() { return new Promise((res, rej) => { if (outside.listening) return res(outside.address().port); outside.once('error', rej); outside.listen(0, '127.0.0.1', () => res(outside.address().port)); }); }
+function isHost(req) {
+    if (ONLINE) return false;
+    const a = req.socket.remoteAddress || '', here = new RegExp(`^(localhost|127\\.0\\.0\\.1|\\[::1\\]):${PORT}$`), o = req.headers.origin;
+    return /^(::1|::ffff:127\.0\.0\.1|127\.0\.0\.1)$/.test(a) && req.socket.localPort === server.address()?.port && here.test(req.headers.host || '') && (!o || here.test(o.replace(/^http:\/\//, ''))) && !req.headers['x-forwarded-for'] && !req.headers['x-forwarded-host'] && !req.headers.forwarded;
+}
+const weakDm = () => checkPw(HOME_PASS, db.users[SEED_DM_USER]);      // ยังใช้รหัสที่มากับเกมอยู่
+// กันการเดารหัสผ่านและรหัสห้อง
+const tries = new Map(); setInterval(() => { const t = Date.now(); for (const [k, v] of tries) if (v.until < t && v.from < t - 6e5) tries.delete(k); }, 6e4).unref();
+const blocked = (k) => { const v = tries.get(k), s = v ? Math.ceil((v.until - Date.now()) / 1000) : 0; return s > 0 ? `ลองผิดหลายครั้งเกินไป รออีก ${s} วินาที` : null; };
+function missed(k, max, hold) { const t = Date.now(), v = tries.get(k); if (!v || v.from < t - 6e5) { tries.set(k, { n: 1, from: t, until: 0 }); return; } if (++v.n >= max) { v.until = t + hold; v.n = Math.max(0, max - 3); } }
+
 // ---------------------------------------------------------------- sockets
 io.on('connection', (socket) => {
     const me = () => U(socket.data.user);
@@ -432,42 +540,66 @@ io.on('connection', (socket) => {
     function startSession(u, cb) {
         const token = crypto.randomBytes(24).toString('hex');
         db.sessions[token] = { user: u.key, at: Date.now() };
-        socket.data.user = u.key; save();
+        socket.data.user = u.key; socket.data.token = token; save();
         ok(cb, { token, me: pubMe(u) });
     }
 
+    socket.data.host = isHost(socket.request);
+    const notHost = (cb) => { if (socket.data.host && me()?.role === 'dm') return false; fail(cb, 'ทำได้เฉพาะ DM บนเครื่องที่เปิดเกมไว้'); return true; };
+
     // ===== AUTH =====
+    socket.on('hello', (_, cb) => ok(cb, { host: socket.data.host, dm: socket.data.host ? db.users[SEED_DM_USER].username : undefined }));
+    // เจ้าของเครื่องเริ่มเป็น DM ได้เลย ไม่ต้องจำรหัส
+    socket.on('hostStart', (_, cb) => { if (!socket.data.host) return fail(cb, 'ใช้ได้เฉพาะบนเครื่องที่เปิดเกมไว้'); startSession(db.users[SEED_DM_USER], cb); });
+    // ลิงก์ชวน: ดูชื่อโต๊ะก่อนเข้า แล้วเข้าได้ด้วยชื่ออย่างเดียว
+    const openRoom = (code, cb) => { const w = blocked('code'); if (w) { fail(cb, w); return null; } const room = db.rooms[str(code, 8).toUpperCase()]; if (!room) { missed('code', 60, 3e4); if ((socket.data.badCode = (socket.data.badCode || 0) + 1) > 12) socket.disconnect(true); fail(cb, 'ไม่พบโต๊ะนี้ ลิงก์อาจหมดอายุหรือ DM ปิดโต๊ะไปแล้ว'); return null; } return room; };
+    socket.on('peekRoom', ({ code } = {}, cb) => { const r = openRoom(code, cb); if (r) ok(cb, { name: r.name, dm: U(r.dm)?.username || r.dm, players: r.members.length, full: r.members.length >= MAX_PLAYERS }); });
+    socket.on('guest', ({ code, name } = {}, cb) => {
+        const r = openRoom(code, cb); if (!r) return; if (r.members.length >= MAX_PLAYERS) return fail(cb, `โต๊ะนี้เต็มแล้ว (ผู้เล่นสูงสุด ${MAX_PLAYERS} คน)`); const w = blocked('guest'); if (w) return fail(cb, w); missed('guest', 60, 3e4);
+        const key = uid('g_'), u = db.users[key] = makeUser(str(name, 24) || 'ผู้เล่น', crypto.randomBytes(18).toString('hex'), 'player'); u.key = key; u.guest = true; startSession(u, cb);
+    });
+    // คนที่เข้ามาด้วยชื่ออย่างเดียวตั้งรหัสผ่านทีหลังได้ จะได้เล่นต่อจากเครื่องอื่น
+    socket.on('claim', ({ username, password } = {}, cb) => {
+        const u = me(); if (!u?.guest) return fail(cb, 'บัญชีนี้มีรหัสผ่านอยู่แล้ว'); const name = str(username, 24), pw = String(password || '');
+        if (!NAME_OK.test(name)) return fail(cb, 'ชื่อผู้ใช้ 3-24 ตัว (ไทย/อังกฤษ/ตัวเลข/_ เท่านั้น)'); if (pw.length < 4) return fail(cb, 'รหัสผ่านต้องมีอย่างน้อย 4 ตัวอักษร'); if (U(name) || byLogin(name)) return fail(cb, 'ชื่อผู้ใช้นี้ถูกใช้แล้ว');
+        Object.assign(u, hashPw(pw), { username: name, login: name.toLowerCase(), guest: false }); save(); ok(cb, { me: pubMe(u) });
+    });
+    // ลิงก์พากลับเข้าโต๊ะ ใช้ได้ครั้งเดียวใน 1 วัน สำหรับคนที่เปลี่ยนเครื่องหรือล้างเบราว์เซอร์
+    socket.on('backLink', ({ key } = {}, cb) => { const r = db.rooms[socket.data.room], t = U(key); if (!r || r.dm !== socket.data.user) return fail(cb, 'เฉพาะ DM ของห้อง'); if (!t || !r.members.includes(t.key)) return fail(cb, 'ไม่พบผู้เล่นคนนี้ในห้อง'); if (!t.guest) return fail(cb, 'คนนี้มีรหัสผ่านของตัวเอง ให้เข้าสู่ระบบตามปกติ'); const back = crypto.randomBytes(12).toString('hex'); t.back = { code: back, until: Date.now() + 864e5 }; save(); ok(cb, { back }); });
+    socket.on('comeBack', ({ back } = {}, cb) => { const w = blocked('back'); if (w) return fail(cb, w); const u = typeof back === 'string' && back.length === 24 && Object.values(db.users).find(x => x.back?.code === back && x.back.until > Date.now()); if (!u) { missed('back', 20, 6e4); return fail(cb, 'ลิงก์นี้ใช้ไปแล้วหรือหมดอายุ ขอลิงก์ใหม่จาก DM'); } delete u.back; startSession(u, cb); });
+    // รหัสผ่าน: เปลี่ยนของตัวเอง หรือเจ้าของเครื่องตั้งใหม่ให้คนที่ลืม
+    socket.on('setPassword', ({ key, old, password } = {}, cb) => {
+        const u = me(); if (!u) return fail(cb, 'กรุณาล็อกอิน'); const pw = String(password || ''), t = key ? U(key) : u; if (!t || t.guest) return fail(cb, 'ไม่พบบัญชีนี้'); if (pw.length < 8 && t.role === 'dm') return fail(cb, 'รหัสของ DM ต้องยาวอย่างน้อย 8 ตัวอักษร'); if (pw.length < 4) return fail(cb, 'รหัสผ่านต้องมีอย่างน้อย 4 ตัวอักษร'); if (pw === HOME_PASS) return fail(cb, 'ใช้รหัสที่มากับเกมไม่ได้ ตั้งใหม่ให้เดายาก');
+        const master = socket.data.host && u.isSeed; if (!master) { if (t !== u) return fail(cb, 'ตั้งรหัสให้คนอื่นได้เฉพาะ DM หลักบนเครื่องที่เปิดเกมไว้'); const w = blocked('pw:' + u.key); if (w) return fail(cb, w); if (!checkPw(String(old || ''), u)) { missed('pw:' + u.key, 8, 6e4); return fail(cb, 'รหัสเดิมไม่ถูกต้อง'); } }
+        Object.assign(t, hashPw(pw)); for (const [k, x] of Object.entries(db.sessions)) if (x.user === t.key && k !== socket.data.token) delete db.sessions[k]; save(); ok(cb, {});
+    });
+    // ===== เปิดให้เพื่อนนอกบ้านเข้า =====
+    socket.on('tunnel', async ({ op } = {}, cb) => {
+        if (notHost(cb)) return; if (op === 'stop') { tunnel?.stop(); return ok(cb, { net: netView() }); } if (op !== 'start') return ok(cb, { net: netView() });
+        if (weakDm()) return fail(cb, 'WEAK_PASSWORD'); try { const port = await openOutside(); tunnel ??= Tunnel({ port, onChange: () => { for (const [, s] of io.sockets.sockets) if (s.data.host || U(s.data.user)?.role === 'dm') s.emit('net', netView()); } }); tunnel.start(); ok(cb, { net: netView() }); } catch (e) { fail(cb, 'เปิดไม่สำเร็จ: ' + e.message); }
+    });
     socket.on('register', ({ username, password } = {}, cb) => {
         const name = str(username, 24), pw = String(password || '');
-        if (!/^[A-Za-z0-9_฀-๿]{3,24}$/.test(name)) return fail(cb, 'ชื่อผู้ใช้ 3-24 ตัว (ไทย/อังกฤษ/ตัวเลข/_ เท่านั้น)');
+        if (!NAME_OK.test(name)) return fail(cb, 'ชื่อผู้ใช้ 3-24 ตัว (ไทย/อังกฤษ/ตัวเลข/_ เท่านั้น)');
         if (pw.length < 4) return fail(cb, 'รหัสผ่านต้องมีอย่างน้อย 4 ตัวอักษร');
-        if (U(name)) return fail(cb, 'ชื่อผู้ใช้นี้ถูกใช้แล้ว');
+        if (U(name) || byLogin(name)) return fail(cb, 'ชื่อผู้ใช้นี้ถูกใช้แล้ว');
         const u = makeUser(name, pw, 'player');
         db.users[u.key] = u;
         startSession(u, cb);
     });
     socket.on('login', ({ username, password } = {}, cb) => {
-        const u = U(str(username, 24));
-        if (!u || !checkPw(String(password || ''), u)) return fail(cb, 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+        const name = str(username, 24).toLowerCase(), w = blocked('pw:' + name); if (w) return fail(cb, w); const u = byLogin(name);
+        if (!u || !checkPw(String(password || ''), u)) { missed('pw:' + name, 8, 6e4); return fail(cb, 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'); }
         startSession(u, cb);
     });
     socket.on('resume', ({ token } = {}, cb) => {
         const s = db.sessions[token]; const u = s && U(s.user);
         if (!u) return fail(cb, 'session หมดอายุ');
-        socket.data.user = u.key; ok(cb, { me: pubMe(u) });
+        socket.data.user = u.key; socket.data.token = token; ok(cb, { me: pubMe(u) });
     });
     socket.on('logout', ({ token } = {}, cb) => {
         delete db.sessions[token]; save();
         leaveCurrent(); socket.data.user = null; ok(cb);
-    });
-
-    // ===== IMAGES =====
-    socket.on('uploadImage', ({ dataUrl } = {}, cb) => {
-        if (!me()) return fail(cb, 'กรุณาล็อกอิน');
-        if (typeof dataUrl !== 'string' || dataUrl.length > 600000 || !/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(dataUrl))
-            return fail(cb, 'ไฟล์รูปไม่ถูกต้องหรือใหญ่เกินไป');
-        const id = uid('img'); db.images[id] = dataUrl; save();
-        ok(cb, { id });
     });
 
     // ===== CHARACTER =====
@@ -477,7 +609,7 @@ io.on('connection', (socket) => {
         const inRoom = db.rooms[socket.data.room];
         if (!creating && inRoom && inRoom.dm !== u.key) return fail(cb, 'ระหว่างอยู่ในห้อง แก้ไขตัวละครไม่ได้ ออกจากห้องแล้วแก้ที่หน้าหลัก');
         if (creating) u.character = newCharacter();
-        applyCharEdit(u.character, d, creating);
+        applyCharEdit(u.character, d, creating, u.key);
         if (!u.character.name) u.character.name = u.username;
         save(); ok(cb, { me: pubMe(u) });
         broadcastRoomsWith(u.key);
@@ -501,7 +633,7 @@ io.on('connection', (socket) => {
     // ===== ROOMS =====
     function leaveCurrent() {
         const code = socket.data.room; if (!code) return;
-        socket.leave('room:' + code); socket.data.room = null;
+        socket.leave('room:' + code); socket.data.room = null; socket.data.watch = socket.data.edit = null;
         if (db.rooms[code]) broadcast(db.rooms[code]);
     }
     function enter(room, cb) {
@@ -512,7 +644,8 @@ io.on('connection', (socket) => {
         ok(cb, { code: room.code });
         broadcast(room);
     }
-    socket.on('createRoom', ({ name } = {}, cb) => {
+    socket.on('createRoom', ({ name, lite } = {}, cb) => {
+        socket.data.lite = !!lite; socket.data.libKey = null;
         const u = me(); if (!u) return fail(cb, 'กรุณาล็อกอิน');
         if (u.role !== 'dm') return fail(cb, 'ต้องมียศ DM ก่อนถึงจะสร้างห้องได้');
         ensureDmData(u);
@@ -521,12 +654,13 @@ io.on('connection', (socket) => {
             code, name: str(name, 50) || `ห้องของ ${u.username}`, dm: u.key, createdAt: Date.now(),
             members: [], init: {}, monsters: [],
             combat: { active: false, round: 1, turn: 0, order: [] },
-            event: null, shopOpen: false, lockTurns: true, logs: [],
+            event: null, shopOpen: false, lockTurns: true, logs: [], casual: true,      // ห้องใหม่เริ่มที่โหมดสบาย ๆ DM เปลี่ยนได้ตลอด
         };
         sys(room, `🏰 ${u.username} (DM) สร้างห้อง "${room.name}"`);
         enter(room, cb);
     });
-    socket.on('joinRoom', ({ code } = {}, cb) => {
+    socket.on('joinRoom', ({ code, lite } = {}, cb) => {
+        socket.data.lite = !!lite; socket.data.libKey = null;
         const u = me(); if (!u) return fail(cb, 'กรุณาล็อกอิน');
         const room = db.rooms[str(code, 8).toUpperCase()];
         if (!room) return fail(cb, 'ไม่พบห้องนี้ ตรวจสอบรหัสอีกครั้ง');
@@ -540,6 +674,17 @@ io.on('connection', (socket) => {
         enter(room, cb);
     });
     socket.on('leaveRoom', (_, cb) => { leaveCurrent(); ok(cb); });
+    // ===== DM: ดูจอผู้เล่น (อ่านอย่างเดียว) และเปิดแมพแผ่นอื่นมาแก้ =====
+    socket.on('watch', ({ code, as, lite } = {}, cb) => {
+        socket.data.lite = !!lite; socket.data.libKey = null;
+        const u = me(), room = db.rooms[str(code, 8).toUpperCase()]; if (!u || !room || room.dm !== u.key) return fail(cb, 'เฉพาะ DM ของห้องนี้');
+        const k = as !== '*' && room.members.includes(as) ? as : '*'; leaveCurrent(); socket.join('room:' + room.code); socket.data.room = room.code; socket.data.watch = k;
+        ok(cb, { code: room.code, as: k }); Battle.ensure(room); send(room, socket, []);
+    });
+    socket.on('editScene', ({ id } = {}, cb) => {
+        const room = db.rooms[socket.data.room]; if (!room || room.dm !== socket.data.user || socket.data.watch) return fail(cb, 'เฉพาะ DM ของห้องนี้');
+        socket.data.edit = room.scenes?.some(s => s.id === id) ? id : null; ok(cb); send(room, socket, []);
+    });
     socket.on('myRooms', (_, cb) => {
         const u = me(); if (!u) return fail(cb, 'กรุณาล็อกอิน');
         const list = Object.values(db.rooms).filter(r => r.dm === u.key || r.members.includes(u.key))
@@ -556,7 +701,7 @@ io.on('connection', (socket) => {
 
     // ===== DICE =====
     socket.on('roll', (p = {}, cb) => {
-        const u = me(); const room = db.rooms[socket.data.room];
+        const u = me(); const room = db.rooms[socket.data.room]; if (socket.data.watch) return fail(cb, 'หน้านี้ดูได้อย่างเดียว');
         if (!u || !room) return fail(cb, 'ไม่ได้อยู่ในห้อง');
         const isDM = room.dm === u.key;
         if (!isDM && !room.members.includes(u.key)) return fail(cb, 'คุณไม่ได้อยู่ในห้องนี้');
@@ -567,6 +712,12 @@ io.on('connection', (socket) => {
                 return fail(cb, `ยังไม่ถึงตาของคุณ (ตาของ ${cur ? (cur.type === 'player' ? displayName(cur.id) : room.monsters.find(m => m.id === cur.id)?.name) : '-'})`);
         }
 
+        if (p.purpose === 'death' && !isDM) {
+            const ds = u.character?.deathSaves || {};
+            if (u.character?.hp > 0) return fail(cb, 'คุณยังไม่ล้ม ไม่ต้องทอย Death Save');
+            if (ds.f >= 3 || ds.s >= 3) return fail(cb, ds.f >= 3 ? 'ตัวละครเสียชีวิตแล้ว' : 'อาการคงที่แล้ว ไม่ต้องทอยเพิ่ม');
+            if (room.combat.active && room.combat.res?.death) return fail(cb, 'เทิร์นนี้ทอย Death Save ไปแล้ว');
+        }
         let res;
         const reason = str(p.reason, 80);
         const mode = ['ADV', 'DIS'].includes(p.mode) ? p.mode : 'NORMAL';
@@ -601,6 +752,7 @@ io.on('connection', (socket) => {
         // death save
         if (p.purpose === 'death' && !isDM && u.character && u.character.hp <= 0 && single20) {
             const ch = u.character; const v = kept[0].v;
+            if (room.combat.res) room.combat.res.death = true;
             if (v === 20) { setPlayerHp(room, u.key, 1); entry.note = 'NAT 20! ฟื้นขึ้นมาพร้อม 1 HP'; }
             else if (v === 1) { ch.deathSaves.f = Math.min(3, ch.deathSaves.f + 2); entry.note = 'NAT 1! ล้มเหลว 2 ครั้ง'; }
             else if (v >= 10) { ch.deathSaves.s = Math.min(3, ch.deathSaves.s + 1); entry.note = 'สำเร็จ'; }
@@ -623,7 +775,7 @@ io.on('connection', (socket) => {
     });
 
     socket.on('chat', ({ text } = {}, cb) => {
-        const u = me(); const room = db.rooms[socket.data.room];
+        const u = me(); const room = db.rooms[socket.data.room]; if (socket.data.watch) return fail(cb, 'หน้านี้ดูได้อย่างเดียว');
         if (!u || !room) return fail(cb, 'ไม่ได้อยู่ในห้อง');
         const t = str(text, 500); if (!t) return ok(cb);
         addLog(room, { kind: 'chat', by: u.key, name: room.dm === u.key ? `DM ${u.username}` : (u.character?.name || u.username), isDM: room.dm === u.key, text: t });
@@ -633,12 +785,12 @@ io.on('connection', (socket) => {
     // ===== DM catalog (shop & bestiary) =====
     socket.on('catalog', ({ op, item } = {}, cb) => {
         const u = me(); if (u?.role !== 'dm') return fail(cb, 'เฉพาะ DM');
-        ensureDmData(u);
+        ensureDmData(u); let id = item?.id;
         switch (op) {
             case 'shopSave': {
                 const clean = { ...cleanItem(item), stock: int(item?.stock, -1, 1e6, -1) };
                 const ex = u.shop.find(i => i.id === item?.id);
-                if (ex) Object.assign(ex, clean); else u.shop.push({ id: uid('s'), ...clean });
+                if (ex) Object.assign(ex, clean); else u.shop.push({ id: id = uid('s'), ...clean });
                 break;
             }
             case 'shopDelete': u.shop = u.shop.filter(i => i.id !== item?.id); break;
@@ -646,26 +798,32 @@ io.on('connection', (socket) => {
             case 'sellRate': u.sellRate = Math.max(0, Math.min(1, Number(item?.rate) || 0)); break;
             case 'beastSave': {
                 const b = {
-                    name: str(item?.name, 60) || 'มอนสเตอร์', icon: str(item?.icon, 8) || '👾',
-                    img: item?.img && db.images[item.img] ? item.img : null,
+                    name: str(item?.name, 60) || 'มอนสเตอร์', icon: str(item?.icon, 32) || 'goblin-head',
+                    img: Images.has(item?.img) ? item.img : null, look: cleanLook(item?.look),
                     hp: int(item?.hp, 1, 99999, 10), ac: int(item?.ac, 0, 40, 10), atk: int(item?.atk, -10, 30, 0),
-                    dmg: validExpr(item?.dmg) || '1d6', initMod: int(item?.initMod, -10, 20, 0),
-                    xp: int(item?.xp, 0, 1e7, 0), gold: int(item?.gold, 0, 1e7, 0), notes: str(item?.notes, 500),
+                    dmg: validExpr(item?.dmg) || '1d6', initMod: int(item?.initMod, -10, 20, 0), ...bodyStats(item),
+                    xp: int(item?.xp, 0, 1e7, 0), gold: int(item?.gold, 0, 1e7, 0), notes: str(item?.notes, 500), where: (Array.isArray(item?.where) ? item.where : []).map(w => str(w, 20)).slice(0, 12), ...beastX(item),
                     loot: Array.isArray(item?.loot) ? item.loot.slice(0, 20).map(l => ({ ...cleanItem(l), qty: int(l.qty, 1, 999, 1) })) : [],
                 };
                 const ex = u.bestiary.find(i => i.id === item?.id);
-                if (ex) Object.assign(ex, b); else u.bestiary.push({ id: uid('b'), ...b });
+                if (ex) u.bestiary[u.bestiary.indexOf(ex)] = { id: ex.id, ...b }; else u.bestiary.push({ id: id = uid('b'), ...b });
                 break;
             }
+            case 'spellSave': {
+                const sp = Battle.cleanSpell(item || {}); const ex = u.spells.find(i => i.id === item?.id);
+                if (ex) Object.assign(ex, sp); else if (u.spells.length >= 400) return fail(cb, 'คาถาเยอะเกินไป'); else u.spells.push({ id: id = uid('sp'), ...sp });
+                break;
+            }
+            case 'spellDelete': u.spells = u.spells.filter(i => i.id !== item?.id); break;
             case 'beastDelete': u.bestiary = u.bestiary.filter(i => i.id !== item?.id); break;
             default: return fail(cb, 'คำสั่งไม่ถูกต้อง');
         }
-        save(); broadcastRoomsOfDm(u.key); ok(cb);
+        save(); broadcastRoomsOfDm(u.key); ok(cb, { id });
     });
 
     // ===== ROOM ACTIONS =====
-    socket.on('act', (p = {}, cb) => {
-        const u = me(); const room = db.rooms[socket.data.room];
+    const onAct = (p, cb) => {
+        const u = me(); const room = db.rooms[socket.data.room]; if (socket.data.watch) return fail(cb, 'หน้านี้ดูได้อย่างเดียว');
         if (!u || !room) return fail(cb, 'ไม่ได้อยู่ในห้อง');
         const isDM = room.dm === u.key;
         const isMember = room.members.includes(u.key);
@@ -675,9 +833,18 @@ io.on('connection', (socket) => {
         const member = (k) => room.members.includes(k) && U(k)?.character ? U(k) : null;
         const myCh = u.character;
         const t = p.type;
+        if (Battle.ACTS.has(t)) {
+            if (!isDM && !(isMember && myCh)) return fail(cb, 'คุณไม่ได้อยู่ในปาร์ตี้');
+            const err = Battle.handle(room, u, p);
+            if (typeof err === 'string') return fail(cb, err);
+            broadcast(room); return ok(cb, err || {});
+        }
+        if (Play.has(t)) { const err = Play.handle(room, u, p); if (typeof err === 'string') return fail(cb, err); broadcast(room); return ok(cb); }
+
+        if (Stories.has(t)) { if (!need(isDM, 'คำสั่งนี้สำหรับ DM เท่านั้น')) return; const r = Stories.handle(room, p); if (typeof r === 'string') return fail(cb, r); broadcast(room); return ok(cb, r || {}); }
 
         // ผู้เล่นทำได้แค่: ทอยเต๋า (socket 'roll'), โจมตีตามขั้นตอน, ใช้/สวมไอเทม, ซื้อขาย/ต่อราคากับร้านของ DM
-        const DM_ONLY = ['PLAYER', 'HAGGLE_SET', 'HAGGLE_REJECT', 'ATK_APPROVE', 'ATK_REJECT', 'MON_ATTACK','REORDER', 'KICK', 'SUMMON', 'MONSTER', 'MONSTER_REMOVE', 'REWARD', 'GIVE_GOLD', 'GIVE_ITEM', 'TAKE_ITEM', 'GIVE_XP',
+        const DM_ONLY = ['PLAYER', 'HAGGLE_SET', 'HAGGLE_REJECT', 'REORDER', 'KICK', 'SUMMON', 'MONSTER', 'MONSTER_REMOVE', 'REWARD', 'GIVE_GOLD', 'GIVE_ITEM', 'TAKE_ITEM', 'GIVE_XP',
             'COMBAT_START', 'COMBAT_NEXT', 'COMBAT_PREV', 'COMBAT_END', 'SET_INIT', 'SET_EVENT', 'CLEAR_EVENT', 'TOGGLE_SHOP', 'TOGGLE_LOCK', 'REST', 'RENAME'];
         if (DM_ONLY.includes(t) && !need(isDM, 'คำสั่งนี้สำหรับ DM เท่านั้น')) return;
         if (!isDM && !need(isMember && myCh, 'คุณไม่ได้อยู่ในปาร์ตี้')) return;
@@ -704,12 +871,15 @@ io.on('connection', (socket) => {
                 if (p.hpDelta !== undefined) {
                     const d = int(p.hpDelta, -9999, 9999, 0);
                     setPlayerHp(room, k, ch.hp + d);
+                    hpFx(room, 'p:' + k, d);
                     if (d) sys(room, `${d < 0 ? '🩸' : '💚'} ${ch.name} ${d < 0 ? 'ได้รับดาเมจ ' + (-d) : 'ฟื้นฟู ' + d} HP (${ch.hp}/${ch.maxHp})`, d < 0 ? 'bad' : 'good');
                 }
                 if (p.spDelta !== undefined) ch.sp = Math.max(0, Math.min(ch.maxSp, ch.sp + int(p.spDelta, -9999, 9999, 0)));
-                if (p.addStatus) { const s = str(p.addStatus, 30); if (s && !ch.statuses.includes(s)) ch.statuses.push(s); }
-                if (p.removeStatus) ch.statuses = ch.statuses.filter(s => s !== p.removeStatus);
+                if (p.addStatus) { const s = str(p.addStatus, 40); if (s) Battle.addStatus(Battle.ent(room, 'p:' + k), s); }
+                if (p.removeStatus) { ch.statuses = ch.statuses.filter(s => s !== p.removeStatus); if (ch.esc) delete ch.esc[p.removeStatus]; if (ch.timers) delete ch.timers[p.removeStatus]; }
+                if (p.insp !== undefined) { ch.insp = !!p.insp; if (ch.insp) sys(room, `✨ DM ให้แรงบันดาลใจ ${ch.name} ใช้ทอยแบบได้เปรียบได้หนึ่งครั้ง`, 'gold'); }
                 if (p.resetDeath) ch.deathSaves = { s: 0, f: 0 };
+                if (p.set && typeof p.set === 'object') { const q = p.set; if (q.maxHp !== undefined) { ch.maxHp = int(q.maxHp, 1, 9999, ch.maxHp); ch.hp = Math.min(ch.hp, ch.maxHp); } if (q.maxSp !== undefined) { ch.maxSp = int(q.maxSp, 0, 9999, ch.maxSp); ch.sp = Math.min(ch.sp, ch.maxSp); } if (q.ac !== undefined) ch.ac = int(q.ac, 0, 40, ch.ac); for (const s of STATS) if (q[s] !== undefined) { const v = int(q[s], 1, 30, ch.stats[s]); ch.statsBase = { ...ch.stats, ...ch.statsBase }; ch.statsBase[s] = Math.max(1, Math.min(30, ch.statsBase[s] + v - ch.stats[s])); ch.stats[s] = v; } }
                 break;
             }
             case 'GIVE_GOLD': {
@@ -722,12 +892,7 @@ io.on('connection', (socket) => {
             case 'GIVE_XP': {
                 const a = int(p.amount, -1e7, 1e7, 0);
                 const keys = p.key === '*' ? room.members.filter(k => member(k)) : [p.key].filter(k => member(k));
-                for (const k of keys) {
-                    const ch = U(k).character; const before = levelFromXp(ch.xp);
-                    ch.xp = Math.max(0, ch.xp + a);
-                    const after = levelFromXp(ch.xp);
-                    if (after > before) sys(room, `🌟 ${ch.name} เลเวลอัป! เป็น Lv.${after}`, 'gold');
-                }
+                for (const k of keys) gainXp(room, k, a);
                 sys(room, `⭐ DM มอบ ${a} XP ให้ ${p.key === '*' ? 'ทุกคนในปาร์ตี้' : displayName(p.key)}`, 'good');
                 break;
             }
@@ -737,7 +902,7 @@ io.on('connection', (socket) => {
                 const src = p.shopId ? dmU.shop.find(i => i.id === p.shopId) : p.item;
                 if (!need(src, 'ไม่พบไอเทม')) return;
                 addToInv(tu.character, src, qty);
-                sys(room, `🎁 ${tu.character.name} ได้รับ ${cleanItem(src).icon} ${cleanItem(src).name} x${qty}`, 'good');
+                sys(room, `🎁 ${tu.character.name} ได้รับ ${gl(cleanItem(src).icon)}${cleanItem(src).name} x${qty}`, 'good');
                 break;
             }
             case 'TAKE_ITEM': {
@@ -751,22 +916,11 @@ io.on('connection', (socket) => {
                 const n = int(p.count, 1, 12, 1);
                 let tpl = p.beastId ? dmU.bestiary.find(b => b.id === p.beastId) : p.custom;
                 if (!need(tpl, 'ไม่พบข้อมูลมอนสเตอร์')) return;
-                const base = {
-                    name: str(tpl.name, 60) || 'มอนสเตอร์', icon: str(tpl.icon, 8) || '👾', img: tpl.img && db.images[tpl.img] ? tpl.img : null,
-                    maxHp: int(tpl.hp, 1, 99999, 10), ac: int(tpl.ac, 0, 40, 10), atk: int(tpl.atk, -10, 30, 0),
-                    dmg: validExpr(tpl.dmg) || '1d6', initMod: int(tpl.initMod, -10, 20, 0),
-                    xp: int(tpl.xp, 0, 1e7, 0), gold: int(tpl.gold, 0, 1e7, 0),
-                    loot: Array.isArray(tpl.loot) ? tpl.loot.map(l => ({ ...cleanItem(l), qty: int(l.qty, 1, 999, 1) })) : [],
-                };
-                const sameCount = room.monsters.filter(m => m.baseName === base.name).length;
-                for (let i = 0; i < n; i++) {
-                    const m = { id: uid('m'), baseName: base.name, ...base, name: (n > 1 || sameCount) ? `${base.name} ${sameCount + i + 1}` : base.name,
-                        hp: base.maxHp, statuses: [], revealHp: false, down: false, initiative: 0 };
-                    rollInitMonster(m);
-                    room.monsters.push(m);
-                    addToCombat(room, 'monster', m.id);
-                }
-                sys(room, `${base.icon} DM ซัมมอน ${base.name}${n > 1 ? ' x' + n : ''} ลงสนาม!`, 'bad');
+                const near = p.x !== undefined ? { x: Math.round(+p.x || 0), y: Math.round(+p.y || 0) } : null;
+                const where = p.scene ? room.scenes.find(s => s.id === p.scene) : null, quiet = where && where.id !== room.sceneId;
+                const made = []; for (let i = 0; i < n; i++) made.push(spawnMonster(room, tpl, near, where)); if (near && n === 1 && room.casual) Battle.putAt(room, where || Battle.scene(room), 'm:' + made[0].id, p.x, p.y, true); if (p.hidden) for (const m of made) { const tk = (where || Battle.scene(room)).tokens['m:' + m.id]; if (tk) tk.hidden = true; } if (quiet) break;
+                const l = sys(room, `${gl(made[0].icon)}DM ซัมมอน ${made[0].baseName}${n > 1 ? ' x' + n : ''} ลงสนาม!`, 'bad');
+                if (!made.some(m => Battle.seenByParty(room, 'm:' + m.id))) l.secret = true;
                 break;
             }
             case 'MONSTER': {
@@ -774,14 +928,17 @@ io.on('connection', (socket) => {
                 if (p.hpDelta !== undefined) {
                     const d = int(p.hpDelta, -99999, 99999, 0);
                     m.hp = Math.max(0, Math.min(m.maxHp, m.hp + d));
+                    hpFx(room, 'm:' + m.id, d);
                     if (m.hp === 0 && !m.down) { m.down = true; sys(room, `⚔️ ${m.name} ถูกปราบแล้ว!`, 'gold'); }
                     else if (m.hp > 0) m.down = false;
                     if (d && m.hp > 0) sys(room, `${d < 0 ? '💥' : '💚'} ${m.name} ${d < 0 ? 'ได้รับดาเมจ ' + (-d) : 'ฟื้นฟู ' + d}`, d < 0 ? 'info' : 'bad');
                 }
                 if (p.reveal !== undefined) m.revealHp = !!p.reveal;
-                if (p.addStatus) { const s = str(p.addStatus, 30); if (s && !m.statuses.includes(s)) m.statuses.push(s); }
+                if (p.ally !== undefined && !!p.ally !== !!m.ally) { if (p.ally) { m.ally = true; removeFromCombat(room, 'monster', m.id); } else { delete m.ally; if (room.combat.active) addToCombat(room, 'monster', m.id); } sys(room, p.ally ? `🤝 ${m.name} อยู่ฝ่ายเดียวกับปาร์ตี้` : `⚔️ ${m.name} กลายเป็นศัตรู`, p.ally ? 'good' : 'bad'); }
+                if (p.addStatus) { const s = str(p.addStatus, 40); if (s && Battle.addStatus({ type: 'monster', obj: m }, s) === false) return fail(cb, `${m.name} มีภูมิคุ้มกันสถานะนี้`); }
                 if (p.removeStatus) m.statuses = m.statuses.filter(s => s !== p.removeStatus);
                 if (p.ac !== undefined) m.ac = int(p.ac, 0, 40, m.ac);
+                if (p.set && typeof p.set === 'object') { const q = p.set; if (q.name) m.name = str(q.name, 60) || m.name; if (q.maxHp !== undefined) { m.maxHp = int(q.maxHp, 1, 99999, m.maxHp); m.hp = Math.min(m.hp, m.maxHp); } if (q.atk !== undefined) m.atk = int(q.atk, -10, 30, m.atk); if (q.dmg) m.dmg = validExpr(q.dmg) || m.dmg; if (q.speed !== undefined) m.speed = int(q.speed, 0, 200, m.speed); if (q.range !== undefined) m.range = int(q.range, 5, 600, m.range); }
                 break;
             }
             case 'MONSTER_REMOVE': {
@@ -797,14 +954,12 @@ io.on('connection', (socket) => {
                 const gEach = Math.floor(gold / recips.length), gRest = gold - gEach * recips.length;
                 const xEach = Math.floor(xp / recips.length);
                 recips.forEach((k, i) => {
-                    const ch = U(k).character; const before = levelFromXp(ch.xp);
-                    ch.gold += gEach + (i === 0 ? gRest : 0); ch.xp += xEach;
-                    if (levelFromXp(ch.xp) > before) sys(room, `🌟 ${ch.name} เลเวลอัป! เป็น Lv.${levelFromXp(ch.xp)}`, 'gold');
+                    U(k).character.gold += gEach + (i === 0 ? gRest : 0); gainXp(room, k, xEach);
                 });
                 const lootLines = [];
                 (Array.isArray(p.loot) ? p.loot : []).forEach(l => {
                     const it = m.loot[l.index]; const tu = member(l.to);
-                    if (it && tu) { addToInv(tu.character, it, it.qty); lootLines.push(`${it.icon} ${it.name} x${it.qty} → ${tu.character.name}`); }
+                    if (it && tu) { addToInv(tu.character, it, it.qty); lootLines.push(`${gl(it.icon)}${it.name} x${it.qty} → ${tu.character.name}`); }
                 });
                 addLog(room, { kind: 'loot', text: `🏆 ชนะ ${m.name}!`, lines: [
                     gold ? `💰 ${gold} G (คนละ ${gEach})` : null, xp ? `⭐ ${xp} XP (คนละ ${xEach})` : null, ...lootLines].filter(Boolean) });
@@ -813,20 +968,7 @@ io.on('connection', (socket) => {
                 break;
             }
             // ---------- combat
-            case 'COMBAT_START': {
-                const lines = [];
-                room.combat.order = [];
-                for (const k of room.members.filter(k => member(k))) {
-                    const r = rollInitPlayer(room, k); room.combat.order.push({ type: 'player', id: k }); lines.push(`${displayName(k)}: ${r.v}`);
-                }
-                for (const m of room.monsters.filter(m => !m.down)) {
-                    const r = rollInitMonster(m); room.combat.order.push({ type: 'monster', id: m.id }); lines.push(`${m.icon} ${m.name}: ${r.v}`);
-                }
-                room.combat.active = true; room.combat.round = 1; room.combat.turn = 0;
-                room.combat.order.sort((a, b) => initFor(room, b) - initFor(room, a));
-                addLog(room, { kind: 'loot', text: '⚔️ เริ่มการต่อสู้! ทอย Initiative', lines });
-                break;
-            }
+            case 'COMBAT_START': { const er = startFight(room, ['party', 'foes'].includes(p.surprise) ? p.surprise : null); if (er) return fail(cb, er); break; }
             case 'COMBAT_NEXT': case 'COMBAT_PREV': advanceTurn(room, t === 'COMBAT_NEXT' ? 1 : -1); break;
             case 'END_TURN': {
                 const cur = room.combat.order[room.combat.turn];
@@ -835,60 +977,8 @@ io.on('connection', (socket) => {
                 advanceTurn(room, 1);
                 break;
             }
-            case 'COMBAT_END': room.combat = { active: false, round: 1, turn: 0, order: [] }; room.action = null; sys(room, '🕊️ การต่อสู้สิ้นสุดลง'); break;
+            case 'COMBAT_END': Battle.combatEnd(room); room.combat = { active: false, round: 1, turn: 0, order: [] }; room.action = null; sys(room, '🕊️ การต่อสู้สิ้นสุดลง'); break;
 
-            // ---------- step-by-step attack
-            case 'ATK_DECLARE': { // player: target + weapon/skill, waits for DM
-                const cur = room.combat.order[room.combat.turn];
-                if (!need(!isDM, 'ใช้ปุ่มของมอนสเตอร์แทน')) return;
-                if (!need(room.combat.active && cur?.type === 'player' && cur.id === u.key, 'ยังไม่ถึงตาของคุณ')) return;
-                if (!need(!room.action || room.action.stage === 'done', 'กำลังมีการโจมตีค้างอยู่')) return;
-                const m = room.monsters.find(x => x.id === p.target);
-                if (!need(m && !m.down, 'เลือกศัตรูที่ยังยืนอยู่')) return;
-                const using = str(p.using, 60);
-                if (!need(using, 'เลือกว่าจะโจมตีด้วยอะไร')) return;
-                const st = myCh.stats; const lvl = levelFromXp(myCh.xp);
-                room.action = { id: uid('a'), actor: { type: 'player', id: u.key }, target: { type: 'monster', id: m.id }, using,
-                    bonus: 2 + Math.floor((lvl - 1) / 4) + Math.max(mod(st.STR), mod(st.DEX)), dc: m.ac, dmg: '1d4', stage: 'pending', hit: null, dmgResult: null };
-                sys(room, `🎯 ${myCh.name} จะโจมตี ${m.name} ด้วย ${using} · รอ DM ตั้งเกณฑ์`, 'turn');
-                break;
-            }
-            case 'ATK_APPROVE': {
-                const a = room.action; if (!need(a?.stage === 'pending', 'ไม่มีคำขอโจมตีที่รออยู่')) return;
-                a.dc = int(p.dc, 1, 40, a.dc); a.dmg = validExpr(p.dmg) || '1d4'; a.stage = 'roll_hit';
-                sys(room, `📏 DM ตั้งเกณฑ์: ต้องทอยได้ ${a.dc} ขึ้นไปถึงจะโดน · ดาเมจ ${a.dmg}`, 'gold');
-                break;
-            }
-            case 'ATK_REJECT': {
-                if (!need(room.action, 'ไม่มีการโจมตี')) return;
-                room.action = null; sys(room, '✋ DM ยกเลิกการโจมตีนี้ เลือกใหม่ได้', 'bad');
-                break;
-            }
-            case 'ATK_CANCEL': {
-                const a = room.action; if (!a) break;
-                if (!need(isDM || (a.actor.id === u.key && a.stage === 'pending'), 'ยกเลิกตอนนี้ไม่ได้')) return;
-                room.action = null;
-                break;
-            }
-            case 'MON_ATTACK': { // DM: monster picks a party member and rolls to hit at once
-                const m = room.monsters.find(x => x.id === p.monsterId);
-                if (!need(m && !m.down, 'ไม่พบมอนสเตอร์')) return;
-                const tu = member(p.target); if (!need(tu, 'เลือกผู้เล่นที่จะโจมตี')) return;
-                if (!need(!room.action || room.action.stage === 'done', 'กำลังมีการโจมตีค้างอยู่')) return;
-                room.action = { id: uid('a'), actor: { type: 'monster', id: m.id }, target: { type: 'player', id: tu.key }, using: str(p.using, 60) || 'การโจมตี',
-                    bonus: m.atk || 0, dc: int(p.dc, 1, 40, effectiveAC(tu.character)), dmg: validExpr(p.dmg) || '1d4', stage: 'roll_hit', hit: null, dmgResult: null };
-                attackRollHit(room, u, true);
-                break;
-            }
-            case 'ATK_HIT': case 'ATK_DMG': {
-                const a = room.action;
-                if (!need(a, 'ไม่มีการโจมตี')) return;
-                const mine = a.actor.type === 'player' ? a.actor.id === u.key : isDM;
-                if (!need(mine, 'ยังไม่ถึงตาของคุณ')) return;
-                if (t === 'ATK_HIT') { if (!need(a.stage === 'roll_hit', 'ยังทอยตอนนี้ไม่ได้')) return; attackRollHit(room, u, isDM); }
-                else { if (!need(a.stage === 'roll_dmg', 'ยังทอยดาเมจตอนนี้ไม่ได้')) return; attackRollDmg(room, u, isDM); }
-                break;
-            }
             case 'SET_INIT': {
                 const v = int(p.value, -20, 99, 0);
                 if (p.kind === 'player') room.init[p.id] = v; else { const m = mon(); if (m) m.initiative = v; }
@@ -896,7 +986,7 @@ io.on('connection', (socket) => {
                 break;
             }
             // ---------- scene
-            case 'SET_EVENT': room.event = { name: str(p.name, 80) || 'เหตุการณ์', desc: str(p.desc, 600) }; addLog(room, { kind: 'event', text: room.event.name, desc: room.event.desc }); break;
+            case 'SET_EVENT': room.event = { name: str(p.name, 80) || 'เหตุการณ์', desc: str(p.desc, 600), img: Images.has(p.img) ? p.img : null }; addLog(room, { kind: 'event', text: room.event.name, desc: room.event.desc }); break;
             case 'CLEAR_EVENT': room.event = null; sys(room, '📜 เหตุการณ์จบลง'); break;
             case 'TOGGLE_SHOP':
                 room.shopOpen = !room.shopOpen; room.haggles = {};
@@ -904,17 +994,7 @@ io.on('connection', (socket) => {
                 break;
             case 'TOGGLE_LOCK': room.lockTurns = !room.lockTurns; sys(room, room.lockTurns ? '🔒 ล็อกการทอยตามเทิร์นระหว่างต่อสู้' : '🔓 ทุกคนทอยได้อิสระ'); break;
             case 'RENAME': room.name = str(p.name, 50) || room.name; break;
-            case 'REST': {
-                const long = p.kind === 'long';
-                for (const k of room.members) {
-                    const ch = U(k)?.character; if (!ch) continue;
-                    if (long) { ch.hp = ch.maxHp; ch.sp = ch.maxSp; ch.statuses = ch.statuses.filter(s => !['หมดสติ', 'Unconscious', 'Exhaustion'].includes(s)); }
-                    else { ch.hp = Math.min(ch.maxHp, ch.hp + Math.max(1, Math.floor(ch.maxHp * 0.3))); ch.sp = Math.min(ch.maxSp, ch.sp + Math.max(1, Math.floor(ch.maxSp * 0.3))); if (ch.hp > 0) ch.statuses = ch.statuses.filter(s => s !== 'หมดสติ'); }
-                    ch.deathSaves = { s: 0, f: 0 };
-                }
-                sys(room, long ? '🌙 พักยาว (Long Rest) — ฟื้นฟู HP/SP เต็ม' : '🔥 พักสั้น (Short Rest) — ฟื้นฟู 30% HP/SP', 'good');
-                break;
-            }
+            case 'REST': rest(room, p.kind === 'long'); break;
             // ---------- player economy & inventory
             case 'BUY': case 'HAGGLE_BUY': {
                 if (!need(!isDM, 'DM ซื้อของไม่ได้')) return;
@@ -930,7 +1010,7 @@ io.on('connection', (socket) => {
                 myCh.gold -= cost; if (it.stock !== -1) it.stock -= qty;
                 addToInv(myCh, it, qty);
                 if (hg) delete room.haggles[u.key];
-                addLog(room, { kind: 'shop', text: `🛒 ${myCh.name} ซื้อ ${it.icon} ${it.name} x${qty} (-${cost} G${hg && unit < it.price ? ` ลดจาก ${it.price * qty} G` : ''})` });
+                addLog(room, { kind: 'shop', text: `🛒 ${myCh.name} ซื้อ ${gl(it.icon)}${it.name} x${qty} (-${cost} G${hg && unit < it.price ? ` ลดจาก ${it.price * qty} G` : ''})` });
                 break;
             }
             // ---------- haggling with the merchant: d20 + CHA vs the number the DM sets
@@ -941,7 +1021,7 @@ io.on('connection', (socket) => {
                 if (!need(!room.haggles[u.key] || room.haggles[u.key].stage === 'done', 'คุณกำลังต่อราคาสินค้าอื่นอยู่')) return;
                 room.haggles[u.key] = { id: uid('h'), itemId: it.id, qty: int(p.qty, 1, 99, 1), stage: 'pending',
                     dc: 12, discount: 20, bonus: mod(myCh.stats.CHA), unitPrice: it.price, result: null };
-                addLog(room, { kind: 'shop', text: `🗣️ ${myCh.name} ขอต่อราคา ${it.icon} ${it.name} · รอพ่อค้า (DM) ตอบ` });
+                addLog(room, { kind: 'shop', text: `🗣️ ${myCh.name} ขอต่อราคา ${gl(it.icon)}${it.name} · รอพ่อค้า (DM) ตอบ` });
                 break;
             }
             case 'HAGGLE_SET': {
@@ -979,20 +1059,24 @@ io.on('connection', (socket) => {
                 const it = removeFromInv(myCh, p.uid, p.qty || 1); if (!need(it, 'ไม่พบไอเทม')) return;
                 const gain = Math.floor((it.value || 0) * (dmU.sellRate ?? 0.5)) * it.qty;
                 myCh.gold += gain;
-                addLog(room, { kind: 'shop', text: `💱 ${myCh.name} ขาย ${it.icon} ${it.name} x${it.qty} (+${gain} G)` });
+                addLog(room, { kind: 'shop', text: `💱 ${myCh.name} ขาย ${gl(it.icon)}${it.name} x${it.qty} (+${gain} G)` });
                 break;
             }
             case 'USE': {
+                if (!need(myCh.deathSaves.f < 3, 'ตัวละครเสียชีวิตแล้ว')) return;
                 const it = myCh.inventory.find(i => i.uid === p.uid); if (!need(it, 'ไม่พบไอเทม')) return;
                 const parts = [];
-                if (it.heal) { const r = rollExpr(it.heal); if (r) { const before = myCh.hp; setPlayerHp(room, u.key, myCh.hp + r.total); parts.push(`ฟื้นฟู HP +${myCh.hp - before} (ทอย ${it.heal} = ${r.total})`); } }
+                if (it.heal) { const r = rollExpr(it.heal); if (r) { const before = myCh.hp; setPlayerHp(room, u.key, myCh.hp + r.total); hpFx(room, 'p:' + u.key, myCh.hp - before); parts.push(`ฟื้นฟู HP +${myCh.hp - before} (ทอย ${it.heal} = ${r.total})`); } }
                 if (it.restoreSp) { const r = rollExpr(it.restoreSp); if (r) { const before = myCh.sp; myCh.sp = Math.min(myCh.maxSp, myCh.sp + r.total); parts.push(`ฟื้นฟู SP +${myCh.sp - before}`); } }
+                if (it.buff) { const en = Battle.ent(room, 'p:' + u.key); Battle.addStatus(en, it.buff, it.rounds); parts.push(`ได้ ${it.buff}`); }
+                if (it.cast) { const sp = (dmU.spells || []).concat(Spells.DEFAULTS).find(q => q.id === it.cast); if (!need(sp, 'ม้วนนี้อ่านไม่ออกแล้ว')) return; (myCh.cards = myCh.cards || []).push({ ...Battle.cleanSpell(sp), id: uid('cd'), custom: true, once: true, lvl: 1, cost: 0 }); parts.push(`ได้การ์ด "${sp.n}" ใช้ได้หนึ่งครั้ง`); }
                 removeFromInv(myCh, it.uid, 1);
-                sys(room, `${it.icon} ${myCh.name} ใช้ ${it.name}${parts.length ? ' — ' + parts.join(', ') : ''}`, 'good');
+                sys(room, `${gl(it.icon)}${myCh.name} ใช้ ${it.name}${parts.length ? ' — ' + parts.join(', ') : ''}`, 'good');
                 break;
             }
             case 'EQUIP': {
                 const it = myCh.inventory.find(i => i.uid === p.uid); if (!need(it, 'ไม่พบไอเทม')) return;
+                if (it.type === 'trinket') { const w = myCh.equipped.worn = myCh.equipped.worn || []; if (w.includes(it.uid)) myCh.equipped.worn = w.filter(x => x !== it.uid); else if (w.length >= 3) return fail(cb, 'ผูกพันกับของวิเศษได้ทีละ 3 ชิ้น ถอดชิ้นอื่นก่อน'); else w.push(it.uid); break; }
                 if (!need(['weapon', 'armor', 'shield'].includes(it.type), 'ไอเทมนี้สวมใส่ไม่ได้')) return;
                 myCh.equipped[it.type] = myCh.equipped[it.type] === it.uid ? null : it.uid;
                 break;
@@ -1001,6 +1085,11 @@ io.on('connection', (socket) => {
         }
         broadcast(room);
         ok(cb);
+    };
+    socket.on('act', (p = {}, cb) => {
+        const room = db.rooms[socket.data.room], dm = room && room.dm === socket.data.user && !socket.data.watch, t = p?.type, tell = () => { for (const s of socketsIn(room.code)) if (s.data.user === room.dm && !s.data.watch) s.emit('hist', History.view(room)); };
+        if (t === 'UNDO' || t === 'REDO') { if (!dm) return fail(cb, 'คำสั่งนี้สำหรับ DM เท่านั้น'); const name = History.step(room, t === 'UNDO'); if (!name) return fail(cb, t === 'UNDO' ? 'ไม่มีอะไรให้ย้อนแล้ว' : 'ไม่มีอะไรให้ทำซ้ำ'); broadcast(room); tell(); return ok(cb, { name }); }
+        const before = dm && History.tracks(t) ? History.shot(room, t) : null; onAct(p || {}, cb); if (before && db.rooms[room.code] && History.keep(room, t, before)) tell();
     });
 
     socket.on('disconnect', () => {
