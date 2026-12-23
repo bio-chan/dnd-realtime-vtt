@@ -56,16 +56,19 @@ module.exports = function createFreeplay(S, B) {
     const asks = (room) => (room.asks = (room.asks || []).filter(a => char(room, a.key)));
     const calls = (room) => (room.calls = room.calls || []);
     const wishes = (room) => (room.wishes = (room.wishes || []).filter(a => char(room, a.key)));
-    function when(room, k) { const c = room.combat; return !c.active ? 'explore' : currentId(room) !== 'p:' + k ? 'off' : c.res?.acted ? 'acted' : 'turn'; }
+    function when(room, k) { const c = room.combat; return !c.active || B.fightScene(room)?.id !== B.whereIs(room, k) ? 'explore' : currentId(room) !== 'p:' + k ? 'off' : c.res?.acted ? 'acted' : 'turn'; }
     function point(room, p) {
         const sc = scene(room), target = p.target && sc.tokens[String(p.target)] && ent(room, String(p.target)) ? String(p.target) : null;
         const at = p.x !== undefined && p.x !== null ? { x: int(p.x, 0, sc.w - 1, 0), y: int(p.y, 0, sc.h - 1, 0) } : null; return { target, at };
     }
     const spend = (room, a) => { if (a.cost && room.combat.active && currentId(room) === 'p:' + a.key && room.combat.res) room.combat.res.acted = true; };
     function pay(room, a) { const ch = char(room, a.key), n = a.eff?.sp || 0; if (n && ch) ch.sp = Math.max(0, ch.sp - n); }
+    // DM เล่าด้วยปากเอง: ทุกจอขึ้นว่ากำลังเล่าเรื่องอะไร จนกว่า DM จะกดว่าเล่าจบ
+    const narrate = (room, a) => { room.tell = { id: uid('n'), key: a?.key || null, name: a?.name || null, text: a?.text || '' }; };
     function finish(room, a, ok, extra) {
         const actor = ent(room, 'p:' + a.key), eff = ok ? a.eff : a.fail;
-        a.stage = 'done'; a.result = { ...(a.result || {}), ok, ...extra };
+        const words = ok ? a.say : a.sayNo; a.stage = 'done'; a.result = { ...(a.result || {}), ok, ...extra, ...(words ? { say: words } : {}), ...(a.tell ? { tell: true } : {}) };
+        if (ok && a.act && a.use) B.operate(room, actor, a.use); if (ok && a.give) { B.giveItem(actor.obj, a.give); a.result.got = a.give; sys(room, `🎁 ${a.name} ได้ ${a.give}`, 'good'); } if (words) addLog(room, { kind: 'event', text: `${a.name}: ${a.text}`, desc: words }); if (a.tell) narrate(room, a);
         a.result.lines = apply(room, actor, eff, ok ? a.target : a.fail && !a.fail.size ? 'p:' + a.key : a.target, a.at, { dice: !!a.result.d });
         if (a.result.lines.length) addLog(room, { kind: 'loot', text: `${ok ? '✅' : '💢'} ${a.name}: ${a.text}`, lines: a.result.lines });
     }
@@ -79,19 +82,19 @@ module.exports = function createFreeplay(S, B) {
         TRY(room, u, p, isDM) {
             if (isDM) return 'DM ใช้ "ทำให้เกิดเรื่อง" แทน'; const ch = char(room, u.key), list = asks(room), old = list.find(a => a.key === u.key);
             if (old?.stage === 'roll') return 'ทอยอันที่ DM ตัดสินแล้วก่อน'; if (ch.deathSaves.f >= 3) return 'ตัวละครเสียชีวิตแล้ว';
-            const card = p.card ? (ch.cards || []).concat(U(room.dm).spells || []).find(s => s.id === p.card) : null, text = str(p.text, 240) || (card ? `ใช้ ${card.n}` : ''); if (text.length < 2) return 'พิมพ์ว่าจะทำอะไรก่อน';
-            const { target, at } = point(room, p); if (target && !seenByParty(room, target)) return 'มองไม่เห็นเป้าหมาย';
-            const w = when(room, u.key), a = { id: uid('t'), key: u.key, name: ch.name, text, target, at, when: w, stage: 'ask', card: card ? { id: card.id, n: card.n, icon: card.icon, fx: card.fx, cost: card.cost } : null, rule: null, eff: null, fail: null, result: null, cost: w === 'turn' };
+            const card = p.card ? (ch.cards || []).concat(U(room.dm).spells || []).find(s => s.id === p.card) : null, use = p.use ? B.thing(room, p.use) : null, text = str(p.text, 240) || (card ? `ใช้ ${card.n}` : use ? `ดู${use.n}` : ''); if (p.use && !use) return 'ของชิ้นนี้ไม่อยู่ตรงนั้นแล้ว'; if (text.length < 2) return 'พิมพ์ว่าจะทำอะไรก่อน';
+            const q = point(room, p), target = use ? null : q.target, at = use ? use.at : q.at; if (target && !seenByParty(room, target)) return 'มองไม่เห็นเป้าหมาย';
+            const w = when(room, u.key), a = { id: uid('t'), key: u.key, name: ch.name, text, target, at, use, when: w, stage: 'ask', card: card ? { id: card.id, n: card.n, icon: card.icon, fx: card.fx, cost: card.cost } : null, rule: null, eff: null, fail: null, result: null, cost: w === 'turn' };
             room.asks = list.filter(x => x !== old).concat(a); addLog(room, { kind: 'try', by: u.key, name: ch.name, text }); return;
         },
         TRY_CANCEL(room, u, p, isDM) { const a = asks(room).find(x => isDM ? x.id === p.id : x.key === u.key); if (!a) return; if (!isDM && a.stage === 'roll') return 'DM ตัดสินแล้ว ต้องทอย'; room.asks = room.asks.filter(x => x !== a); },
         // ---- DM ตัดสิน
         RULE(room, u, p) {
             const a = asks(room).find(x => x.id === p.id); if (a?.stage !== 'ask') return 'คำขอนี้ตัดสินไปแล้ว'; const ch = char(room, a.key);
-            if (p.verdict === 'no') { a.stage = 'done'; a.result = { no: true, reason: str(p.reason, 200) }; sys(room, `✋ DM: ${a.name} ทำแบบนั้นไม่ได้${a.result.reason ? ` เพราะ${a.result.reason}` : ''}`, 'bad'); return; }
+            if (p.verdict === 'no') { a.stage = 'done'; a.result = { no: true, reason: str(p.reason, 300), ...(p.tell ? { tell: true } : {}) }; sys(room, `✋ DM: ${a.name} ทำแบบนั้นไม่ได้${a.result.reason ? ` เพราะ${a.result.reason}` : ''}`, 'bad'); if (p.tell) narrate(room, a); return; }
             const eff = cleanEff(p.eff), need = eff?.sp || 0; if (need > ch.sp) return `SP ของ ${a.name} ไม่พอ (มี ${ch.sp} ต้องใช้ ${need})`;
             if (p.target !== undefined || p.x !== undefined) { const q = point(room, p); a.target = q.target; a.at = q.at; }
-            a.eff = eff; a.fail = cleanEff(p.fail); a.cost = p.cost === undefined ? a.cost : !!p.cost; spend(room, a); pay(room, a);
+            a.say = str(p.say, 600); a.sayNo = str(p.sayNo, 600); a.tell = !!p.tell; a.act = !!(p.act && a.use); a.give = str(p.give, 60).trim(); a.eff = eff; a.fail = cleanEff(p.fail); a.cost = p.cost === undefined ? a.cost : !!p.cost; spend(room, a); pay(room, a);
             if (p.verdict === 'yes') { sys(room, `👍 DM: ${a.name} ทำได้เลย · ${a.text}`, 'good'); finish(room, a, true, {}); return; }
             const stat = STATS.includes(p.stat) ? p.stat : 'STR', foe = p.contest && a.target ? ent(room, a.target) : null;
             a.rule = { stat, dc: foe ? null : int(p.dc, 1, 40, 15), mode: MODES.includes(p.mode) ? p.mode : 'NORMAL', prof: !!p.prof, contest: foe ? foe.name : null, hide: !!p.hide, skill: Rules.SKILL[p.skill]?.stat === stat ? p.skill : null };
@@ -122,6 +125,8 @@ module.exports = function createFreeplay(S, B) {
             const id = 'p:' + u.key; if (c.fail && (!ok || c.fail.half)) { const lines = apply(room, null, { ...c.fail, size: 0, move: false }, id, spot(room, ent(room, id)), { saved: ok ? new Set([id]) : null, dice: true }); if (lines.length) addLog(room, { kind: 'loot', text: `${ch.name}`, lines }); }
         },
         CALL_END(room, u, p) { room.calls = calls(room).filter(x => x.id !== p.id); },
+        // ---- DM เล่าเอง: เริ่มเล่า (มีหัวข้อหรือไม่ก็ได้) และเล่าจบ
+        TELL(room, u, p) { if (!p.on) { room.tell = null; return; } narrate(room, { text: str(p.text, 160) }); sys(room, `🎙️ DM กำลังเล่า${room.tell.text ? `: ${room.tell.text}` : ''}`, 'gold'); },
         // ---- DM ทำให้เกิดอะไรก็ได้บนแมพ
         DM_DO(room, u, p) {
             const eff = cleanEff(p.eff), text = str(p.text, 240), { target, at } = point(room, p); if (!eff && !text) return 'ใส่เรื่องที่เกิดขึ้นหรือผลอย่างน้อยหนึ่งอย่าง';
@@ -147,7 +152,7 @@ module.exports = function createFreeplay(S, B) {
         CARD_DROP(room, u, p, isDM) { const k = isDM ? p.key : u.key, ch = char(room, k); if (!ch?.cards?.some(x => x.id === p.id)) return 'ไม่พบการ์ด'; ch.cards = ch.cards.filter(x => x.id !== p.id); },
         TINT(room, u, p, isDM) { const k = isDM && p.key ? p.key : u.key, i = int(p.i, 0, 7, 0); if (!char(room, k)) return 'ไม่พบผู้เล่น'; if (Object.entries(tints(room)).some(([x, v]) => x !== k && v === i)) return 'มีคนใช้สีนี้แล้ว'; room.tint[k] = i; },
     };
-    const DM_ONLY = new Set(['RULE', 'CALL', 'CALL_END', 'DM_DO', 'CARD_OK', 'CARD_GIVE', 'CARD_EDIT']);
+    const DM_ONLY = new Set(['RULE', 'TELL', 'CALL', 'CALL_END', 'DM_DO', 'CARD_OK', 'CARD_GIVE', 'CARD_EDIT']);
 
     // สีประจำตัวผู้เล่น เหมือนเลือกตัวหมากในบอร์ดเกม
     function tints(room) {
@@ -157,9 +162,9 @@ module.exports = function createFreeplay(S, B) {
     function view(room, me, isDM) {
         const t = tints(room), nm = (id) => id ? (isDM || seenByParty(room, id) ? ent(room, id)?.name || null : '???') : null;
         return {
-            asks: asks(room).map(a => ({ ...a, targetName: nm(a.target), eff: isDM ? a.eff : undefined, fail: isDM ? a.fail : undefined, rule: a.rule && !isDM && a.rule.hide ? { ...a.rule, dc: null } : a.rule })),
+            asks: asks(room).map(a => ({ ...a, targetName: nm(a.target), eff: isDM ? a.eff : undefined, fail: isDM ? a.fail : undefined, say: isDM ? a.say : undefined, sayNo: isDM ? a.sayNo : undefined, act: isDM ? a.act : undefined, give: isDM ? a.give : undefined, use: a.use && isDM ? { ...a.use, note: a.use.prop ? room.scenes.find(s => s.id === B.whereIs(room, a.key))?.props?.find(q => q.id === a.use.prop)?.note : undefined } : a.use, rule: a.rule && !isDM && a.rule.hide ? { ...a.rule, dc: null } : a.rule })),
             calls: calls(room).map(c => ({ ...c, fail: isDM ? c.fail : c.fail ? { dmg: c.fail.dmg } : null, dc: isDM || !c.hide ? c.dc : null, bonus: Object.fromEntries(Object.keys(c.who).filter(k => char(room, k)).map(k => [k, callBonus(char(room, k), c)])), names: Object.fromEntries(Object.keys(c.who).map(k => [k, displayName(k)])) })),
-            wishes: wishes(room).filter(w => isDM || w.key === me), tint: t,
+            wishes: wishes(room).filter(w => isDM || w.key === me), tint: t, tell: room.tell || null,
         };
     }
     function handle(room, u, p) {

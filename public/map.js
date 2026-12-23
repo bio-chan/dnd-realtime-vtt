@@ -49,6 +49,33 @@ window.BattleMap = (() => {
   }
   const mine = () => 'p:' + myKey();
   const propAt = (x, y) => (M.props || []).findLast(p => x >= Math.floor(p.x) && y >= Math.floor(p.y) && x < p.x + p.s && y < p.y + p.s);
+  const asking = () => !ROOM.isDM && ROOM.askUse !== false;      // ผู้เล่นต้องขอ DM ก่อนเปิดประตูและหีบ
+  let things = [], touch = null;      // touch = สิ่งที่กำลังเลือกอยู่ { prop } | { x, y } | { x, y, side }
+  const same = (a, b) => !!a && !!b && (a.prop || b.prop ? a.prop === b.prop : a.x === b.x && a.y === b.y && (a.side || '') === (b.side || ''));
+  const DOOR = { '+': ['ประตู', 'door'], '/': ['ประตูที่เปิดอยู่', 'open'], X: ['ประตูที่ล็อกอยู่', 'locked'], C: ['หีบ', 'chest'] };
+  function findThings() {
+    const out = [], seen = (x, y) => M.cells[y * M.w + x] !== '?';
+    for (const p of M.props || []) if (p.can) out.push({ u: { prop: p.id }, k: 'prop', n: p.tx || 'ของตรงนี้', ic: p.ic, cx: p.x + p.s / 2, cy: p.y + p.s / 2, bx: p.x + p.s - .1, by: p.y + .1, r: p.s / 2 });
+    for (let i = 0; i < M.cells.length; i++) { const d = DOOR[M.cells[i]], x = i % M.w, y = i / M.w | 0; if (d) out.push({ u: { x, y }, k: d[1], n: d[0], cx: x + .5, cy: y + .5, bx: x + .88, by: y + .12, r: .5 }); if (M.walls) for (const side of ['r', 'b']) { const v = Grid.edge(M, x, y, side); if (v < 2 || !seen(x, y)) continue; const X = x + (side === 'r' ? 1 : .5), Y = y + (side === 'r' ? .5 : 1); out.push({ u: { x, y, side }, k: v === 3 ? 'open' : 'door', n: v === 3 ? 'ประตูที่เปิดอยู่' : 'ประตู', cx: X, cy: Y, bx: X, by: Y, r: .4 }); } }
+    things = out; if (touch && !out.some(t => same(t.u, touch)) && !(ROOM.isDM && (M.props || []).some(p => p.id === touch.prop))) touch = null;
+  }
+  const HAND = new Path2D('M18 11V6a2 2 0 0 0-4 0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15');
+  // เครื่องหมายมือ: บอกผู้เล่นว่าอะไรกดได้ ขนาดคงที่ไม่ว่าจะซูมแค่ไหน
+  function drawThings() {
+    if (edit || mode) return; const hot = hover && !drag?.go && !hover.id ? thingAt(hover) : null;
+    for (const t of things) {
+      const on = same(t.u, touch), h1 = hot && same(t.u, hot.u); if (ROOM.isDM && !on && !h1) continue; const R = Math.max(.15, Math.min(.3, 10 / cam.z)) * (h1 || on ? 1.18 : 1);
+      if (on || h1) { cx.strokeStyle = '#ffe48a'; cx.lineWidth = Math.max(.05, 2.5 / cam.z); cx.beginPath(); cx.arc(t.cx, t.cy, t.r + .12, 0, 7); cx.stroke(); } if (ROOM.isDM) continue;
+      cx.fillStyle = '#f6f7f3'; cx.strokeStyle = '#1b221e'; cx.lineWidth = 1.5 / cam.z; cx.beginPath(); cx.arc(t.bx, t.by, R, 0, 7); cx.fill(); cx.stroke();
+      cx.save(); cx.translate(t.bx - R * .62, t.by - R * .62); cx.scale(R * 1.24 / 24, R * 1.24 / 24); cx.lineWidth = 2.6; cx.lineCap = cx.lineJoin = 'round'; cx.stroke(HAND); cx.restore();
+    }
+  }
+  // อะไรอยู่ใต้เมาส์หรือนิ้ว: ประตูบางก่อน แล้วของ แล้วช่องประตูกับหีบ
+  function thingAt(c) {
+    const find = (u) => things.find(t => same(t.u, u)), dr = doorNear(c); if (dr) return find({ x: dr.x, y: dr.y, side: dr.side }) || null;
+    const badge = !ROOM.isDM && things.find(t => Math.hypot(c.fx - t.bx, c.fy - t.by) <= Math.max(.2, 14 / cam.z)); if (badge) return badge;
+    const p = (M.props || []).findLast(q => (q.can || ROOM.isDM) && c.fx >= q.x && c.fy >= q.y && c.fx < q.x + q.s && c.fy < q.y + q.s); if (p) return find({ prop: p.id }) || { u: { prop: p.id } }; return find({ x: c.x, y: c.y }) || null;
+  }
   // ตัวที่เราสั่งได้ตอนนี้
   function actor() {
     if (edit || M.live === false) return null; const c = curId(); if (ROOM.action && ROOM.action.stage !== 'done') return null;
@@ -337,7 +364,7 @@ window.BattleMap = (() => {
     for (const k of M.traps) { cx.globalAlpha = .9; cx.strokeStyle = '#ff7d5c'; cx.lineWidth = .06; cx.strokeRect(k.x + .16, k.y + .16, .68, .68); cx.fillStyle = 'rgba(199,60,40,.35)'; cx.fillRect(k.x + .16, k.y + .16, .68, .68); glyph(cx, 'wolf-trap', k.x + .5, k.y + .5, .5, '#ffe0d6'); cx.globalAlpha = 1; }
     if (ROOM.isDM && M.spawn) { cx.strokeStyle = 'rgba(140,194,118,.8)'; cx.setLineDash([.12, .1]); cx.lineWidth = .05; cx.beginPath(); cx.arc(M.spawn.x + .5, M.spawn.y + .5, .4, 0, 7); cx.stroke(); cx.setLineDash([]); }
     liveDrag(); const ids = [...disp.keys()].filter(id => M.tokens[id] || running).sort((a, b) => (D(b).down - D(a).down) || (held(a) - held(b)) || D(a).y - D(b).y); for (const id of ids) drawToken(id, T);
-    stepParts(dt); drawShapes(false); lighting(lights, T, v); if (M.fog || !ROOM.isDM) drawFog(dt); drawShapes(true); drawTop(T); ambience(dt, v);
+    stepParts(dt); drawShapes(false); lighting(lights, T, v); if (M.fog || !ROOM.isDM) drawFog(dt); drawShapes(true); drawThings(); drawTop(T); ambience(dt, v);
   }
   function drawProps() {
     for (const p of M.props || []) {
@@ -464,10 +491,11 @@ window.BattleMap = (() => {
     if (box) { cx.fillStyle = 'rgba(240,181,30,.16)'; cx.strokeStyle = '#f0b51e'; cx.lineWidth = 2 / cam.z; const x = Math.min(box.a.x, box.b.x), y = Math.min(box.a.y, box.b.y), w = Math.abs(box.a.x - box.b.x), hh = Math.abs(box.a.y - box.b.y); cx.fillRect(x, y, w, hh); cx.strokeRect(x, y, w, hh); }
     if (fileOver) { if (fileOver.id && M.tokens[fileOver.id]) { const t = M.tokens[fileOver.id]; cx.strokeStyle = '#f0b51e'; cx.lineWidth = .1; cx.beginPath(); cx.arc(PX(t) + t.size / 2, PY(t) + t.size / 2, t.size * .52, 0, 7); cx.stroke(); } }
     if (drag?.prop && drag.moved && hv) { const p = M.props.find(q => q.id === drag.prop); if (p) { cx.strokeStyle = '#f0b51e'; cx.lineWidth = .07; cx.strokeRect(hv.x - drag.ox, hv.y - drag.oy, p.s, p.s); } }
-    { const dr = hv && !hv.note && !hv.id && !mode && !edit && doorNear(hv); if (dr) { hv.note = dr.open ? 'กดเพื่อปิดประตู' : 'กดเพื่อเปิดประตู'; const [a, b, c, d] = edgeLine(dr); cx.strokeStyle = '#ffe48a'; cx.lineWidth = .07; cx.strokeRect(Math.min(a, c) - .14, Math.min(b, d) - .14, Math.abs(a - c) + .28, Math.abs(b - d) + .28); } }
+    { const dr = hv && !hv.note && !hv.id && !mode && !edit && doorNear(hv); if (dr) { hv.note = asking() ? 'กดเพื่อขอ DM' : dr.open ? 'กดเพื่อปิดประตู' : 'กดเพื่อเปิดประตู'; const [a, b, c, d] = edgeLine(dr); cx.strokeStyle = '#ffe48a'; cx.lineWidth = .07; cx.strokeRect(Math.min(a, c) - .14, Math.min(b, d) - .14, Math.abs(a - c) + .28, Math.abs(b - d) + .28); } }
     if (mode?.k === 'edge' && hv) { const l = stroke?.edge ? edgeList(stroke.edge, { x: hv.fx, y: hv.fy }, mode.shape) : edgeList({ x: hv.fx, y: hv.fy }, { x: hv.fx, y: hv.fy }); cx.lineCap = 'round'; cx.strokeStyle = mode.v === 1 ? '#f0b51e' : mode.v ? '#e08a3a' : '#ffffff'; cx.lineWidth = .13; cx.beginPath(); for (const e of l) { const [a, b, c, d] = edgeLine(e); cx.moveTo(a, b); cx.lineTo(c, d); } cx.stroke(); hv.note = { 1: 'กำแพง', 2: 'ประตู', 0: 'ลบเส้น' }[mode.v]; }
-    if (hv && !hv.note && !hv.id && !mode && !edit) { const c = Grid.at(M, hv.x, hv.y); if ('+X/C'.includes(c)) { hv.note = { '+': 'คลิกเพื่อเปิดประตู', X: 'ประตูล็อก คลิกเพื่อลองพัง (13+)', '/': 'คลิกเพื่อปิดประตู', C: 'คลิกเพื่อเปิดหีบ' }[c]; cx.strokeStyle = '#ffe48a'; cx.lineWidth = .06; cx.strokeRect(hv.x + .05, hv.y + .05, .9, .9); } else if ('":~L'.includes(c)) hv.note = Grid.TILES[c].n; }
-    cx.restore(); if (hv?.note) shapeTop(() => label(hv.x + .5, hv.y - .22, hv.note, hv.bad)); if (hv) { hv.note = ''; hv.bad = false; }
+    if (hv && !hv.note && !hv.id && !mode && !edit && !ROOM.isDM) { const t = thingAt(hv); if (t?.u.prop) hv.note = 'กดเพื่อขอ DM'; }
+    if (hv && !hv.note && !hv.id && !mode && !edit) { const c = Grid.at(M, hv.x, hv.y); if ('+X/C'.includes(c)) { hv.note = asking() ? 'กดเพื่อขอ DM' : { '+': 'คลิกเพื่อเปิดประตู', X: 'ประตูล็อก คลิกเพื่อลองพัง (13+)', '/': 'คลิกเพื่อปิดประตู', C: 'คลิกเพื่อเปิดหีบ' }[c]; cx.strokeStyle = '#ffe48a'; cx.lineWidth = .06; cx.strokeRect(hv.x + .05, hv.y + .05, .9, .9); } else if ('":~L'.includes(c)) hv.note = Grid.TILES[c].n; }
+    cx.restore(); if (hv?.note) { const { x, y, note, bad } = hv; shapeTop(() => label(x + .5, y - .22, note, bad)); } if (hv) { hv.note = ''; hv.bad = false; }
   }
   const shapeTop = (fn) => draws.push({ t0: now(), dur: 12, fn, after: true });
 
@@ -502,7 +530,7 @@ window.BattleMap = (() => {
     if (mode && ['paint', 'fog'].includes(mode.k) && e.button === 0 && hover) { if (mode.shape === 'fill') return commit(flood(hover)); stroke = { cells: [], seen: new Set(), a: ['line', 'rect', 'room'].includes(mode.shape) ? { x: hover.x, y: hover.y } : null }; if (!stroke.a) addStroke(hover); return; }
     if (mode?.k === 'edge' && hover && e.button === 0) { stroke = { edge: { x: hover.fx, y: hover.fy }, cells: [], seen: new Set(), a: 1 }; return; }
     if (mode?.k === 'ruler' && hover && e.button === 0) { mode.a = { x: hover.x, y: hover.y }; drag = { ruler: true }; return; }
-    const id = hover?.id, can = !mode && id && e.button === 0 && canDrag(id); if (many(e) && !id && e.button === 0) { const w = toWorld(px, py); box = { a: w, b: w }; return; } drag = { px, py, cx: cam.x, cy: cam.y, moved: false, id: can ? id : null }; const pr = edit && !mode && !id && hover && e.button === 0 && propAt(hover.x, hover.y); if (pr) Object.assign(drag, { prop: pr.id, ox: hover.x - pr.x, oy: hover.y - pr.y });
+    const id = hover?.id, can = !mode && id && e.button === 0 && canDrag(id); if (many(e) && !id && e.button === 0) { const w = toWorld(px, py); box = { a: w, b: w }; return; } drag = { px, py, cx: cam.x, cy: cam.y, moved: false, id: can ? id : null }; const pr = (edit || (ROOM.isDM && touch?.prop)) && !mode && !id && hover && e.button === 0 && propAt(hover.x, hover.y); if (pr && (edit || pr.id === touch.prop)) Object.assign(drag, { prop: pr.id, ox: hover.x - pr.x, oy: hover.y - pr.y });
   });
   cv.addEventListener('pointermove', e => {
     if (!M) return; const [px, py] = pos(e); if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, [px, py]);
@@ -539,11 +567,12 @@ window.BattleMap = (() => {
     const { x, y, id } = c;
     if (mode) switch (mode.k) {
       case 'ping': act('PING', { x, y }); return setMode(null); case 'trap': return act('MAP_TRAP', { ...inScene(), x, y, dmg: mode.dmg, dc: mode.dc }); case 'spawn': return act('MAP_SPAWN', { ...inScene(), x, y }); case 'pick': return mode.go(id, x, y); case 'mon': return casual() ? mode.go(+(c.fx - .5).toFixed(2), +(c.fy - .5).toFixed(2)) : mode.go(x, y); case 'text': return mode.go(x, y);
-      case 'prop': { const o = (mode.s - 1) >> 1; return act('MAP_PROP', { ...inScene(), x: x - o, y: y - o, s: mode.s, ic: mode.ic, c: mode.c }); } case 'gather': act('MAP_GATHER', { x, y }); return setMode(null);
+      case 'prop': { if (mode.cell) return act('MAP_PAINT', { ...inScene(), cells: [[x, y]], t: mode.cell }); const o = (mode.s - 1) >> 1; return act('MAP_PROP', { ...inScene(), x: x - o, y: y - o, s: mode.s, ic: mode.ic, c: mode.c, ...(mode.more?.() || {}) }); } case 'gather': act('MAP_GATHER', { x, y }); return setMode(null);
       case 'attack': case 'spell': return aimAt(id, x, y); default: return;
     }
     if (edit) { const p = !id && propAt(x, y); selected = id || null; propSel = p?.id || null; return hooks.edit?.(selected, propSel); }
-    if (id) { const a = actor(); if (a && a !== id && ROOM.combat.active && curId() === a && a[0] !== id[0] && !info(id).down) return hooks.quickAttack?.(id); selected = selected === id ? null : id; calcReach(); hooks.select(selected); return; }
+    if (id) { const a = actor(); if (a && a !== id && ROOM.combat.active && curId() === a && a[0] !== id[0] && !info(id).down) return hooks.quickAttack?.(id); touch = null; selected = selected === id ? null : id; calcReach(); hooks.select(selected); return; }
+    const th = thingAt(c); if (th && (th.u.prop || asking())) { touch = same(th.u, touch) ? null : th.u; selected = null; return hooks.touch?.(touch); } if (touch) { touch = null; hooks.touch?.(null); if (ROOM.isDM) return; }
     const dr = doorNear(c); if (dr) return useDoor(dr); const t = Grid.at(M, x, y); if ('+X/C'.includes(t)) return useTile(x, y); const a = canWalk() ? actor() : null; if (a && (casual() ? !Grid.opaque(M, x, y) : reachInfo?.r.stops.has(y * M.w + x))) return walkTo(x, y);
     if (selected) { selected = null; calcReach(); hooks.select(null); } else if (a && ROOM.combat.active && Grid.walkable(M, x, y)) toast(`ไกลเกินไป เดินได้อีก ${moveLeft(a) * 5} ฟุต`, 'bad');
   }
@@ -560,7 +589,7 @@ window.BattleMap = (() => {
   }
   addEventListener('keydown', e => {
     if (!M || !wrap.offsetParent || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || !document.getElementById('modal').classList.contains('hidden') || !document.getElementById('shop-page').classList.contains('hidden') || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Escape') { if (multi.size || picking) { multi.clear(); picking = false; hooks.multi?.(0); } else if (mode) hooks.cancel ? hooks.cancel() : setMode(null); else if (selected) { selected = null; calcReach(); hooks.select(null); } return; } if (e.code === 'KeyC') return center(); if (edit) return;
+    if (e.key === 'Escape') { if (multi.size || picking) { multi.clear(); picking = false; hooks.multi?.(0); } else if (mode) hooks.cancel ? hooks.cancel() : setMode(null); else if (touch) { touch = null; hooks.touch?.(null); } else if (selected) { selected = null; calcReach(); hooks.select(null); } return; } if (e.code === 'KeyC') return center(); if (edit) return;
     const v = { ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0], KeyQ: [-1, -1], KeyE: [1, -1], KeyZ: [-1, 1], KeyX: [1, 1] }[e.code]; if (!v || !M.tokens[actor()]) return; e.preventDefault(); if (steps.length < (e.repeat ? 1 : 6)) steps.push(v); walkKeys();
   });
   // กดรัวได้ ทุกก้าวเข้าคิวแล้วเดินต่อกันไป ถ้าชนอะไรก็หยุดทั้งคิว
@@ -579,13 +608,15 @@ window.BattleMap = (() => {
     const s = M.id + M.cells + (M.walls || '') + M.theme + M.bg + ROOM.isDM + (M.fresh ? edit : ''); if (s !== sig) { sig = s; buildStatic(); } buildFog(fresh);
     if (selected && !M.tokens[selected]) { selected = null; hooks.select(null); } if (mode?.from && (!M.tokens[mode.from] || (ROOM.combat.active && curId() !== mode.from))) setMode(null);
     for (const id of Object.keys(M.tokens)) if (!D(id) && (ROOM.fx || []).some(f => f.k === 'move' && f.id === id)) { const p = ROOM.fx.find(f => f.k === 'move' && f.id === id).path[0]; disp.set(id, { x: p[0], y: p[1], ox: 0, oy: 0, hop: 0, flash: 0, scale: 1, fall: 0, down: false }); }
-    calcReach(); if (ROOM.fx?.length) { q.push(...ROOM.fx); ROOM.fx = []; pump(); } else settle();
+    if (fresh) touch = null; findThings(); calcReach(); if (ROOM.fx?.length) { q.push(...ROOM.fx); ROOM.fx = []; pump(); } else settle();
   }
-  function reset() { edit = false; propSel = null; M = null; mapId = null; q.length = 0; selected = null; mode = null; }
+  function reset() { edit = false; propSel = touch = null; things = []; M = null; mapId = null; q.length = 0; selected = null; mode = null; }
   requestAnimationFrame(frame);
   // วาดตัวอย่างตัวละครในหน้าต่างเลือกรูป
   function paintAt(g, i, x, y, cell) { g.save(); g.translate(x, y); g.scale(cell, cell); paintStand(g, i, 1); g.restore(); }
   function preview(c, i, o = {}) { const g = c.getContext('2d'), k = devicePixelRatio || 1, w = c.clientWidth * k, hh = c.clientHeight * k; if (!w) return; c.width = w; c.height = hh; const z = Math.min(w, hh) / (i.look?.style === 'stand' ? 2.25 * Math.max(1, (i.look.scale || 1) * .85) : 1.25); g.setTransform(z, 0, 0, z, w / 2, hh * (i.look?.style === 'stand' ? .77 : .5)); (i.look?.style === 'stand' ? paintStand : paintCoin)(g, i, 1, o); }
   const over = (e) => { const r = cv.getBoundingClientRect(), w = toWorld(e.clientX - r.left, e.clientY - r.top); return M && Grid.inside(M, w.x | 0, w.y | 0) ? { ...w, id: tokenAt(w.x, w.y) } : null; };
-  return { preview, paintAt, info, get picture() { return stat; }, get dragging() { return !!drag?.go; }, clearMulti() { multi.clear(); picking = false; hooks.multi?.(0); }, get picking() { return picking; }, set picking(v) { picking = v; if (v) { mode = null; selected = null; hooks.select(null); } else multi.clear(); hooks.multi?.(multi.size); }, over, ready: (id) => !!sprite(id), set fileOver(v) { fileOver = v; }, get multi() { return [...multi]; }, PROP_C, get edit() { return edit; }, set edit(v) { edit = v; selected = propSel = null; mode = null; if (M) calcReach(); }, get prop() { return propSel; }, set prop(v) { propSel = v; }, pick(id) { selected = id; calcReach(); }, update, reset, setMode, zoom, center, fit, hooks, targetToken: (id) => aimAt(id), get mode() { return mode; }, get selected() { return selected; }, get cam() { return { x: Math.round(cam.x), y: Math.round(cam.y), z: cam.z }; }, tokenPos(id) { const t = M?.tokens[id], d = D(id); return t && d ? { x: W / 2 + (d.x + t.size / 2 - cam.x) * cam.z, y: H / 2 + (d.y + t.size / 2 - cam.y) * cam.z, r: t.size * cam.z / 2, w: W, h: H } : null; }, screenOf(x, y) { return [W / 2 + (x + .5 - cam.x) * cam.z, H / 2 + (y + .5 - cam.y) * cam.z]; }, moveLeft: () => { const a = actor(); return a ? moveLeft(a) : 0; }, targets };
+  return { preview, paintAt, info, get picture() { return stat; }, get dragging() { return !!drag?.go; }, clearMulti() { multi.clear(); picking = false; hooks.multi?.(0); }, get picking() { return picking; }, set picking(v) { picking = v; if (v) { mode = null; selected = null; hooks.select(null); } else multi.clear(); hooks.multi?.(multi.size); }, over, ready: (id) => !!sprite(id), set fileOver(v) { fileOver = v; }, get multi() { return [...multi]; }, PROP_C, get edit() { return edit; }, set edit(v) { edit = v; selected = propSel = touch = null; mode = null; if (M) calcReach(); }, get prop() { return propSel; }, set prop(v) { propSel = v; }, pick(id) { selected = id; if (id) touch = null; calcReach(); }, update, reset, setMode, zoom, center, fit, hooks, targetToken: (id) => aimAt(id), get mode() { return mode; }, get selected() { return selected; }, get touch() { return touch; }, set touch(u) { touch = u; if (u) selected = null; }, thing: () => { const t = touch && things.find(q => same(q.u, touch)); return t || (touch?.prop ? { u: touch, k: 'prop' } : null); }, near(max = 4) { const t = M?.tokens[mine()]; return t ? things.map(q => ({ ...q, d: Math.hypot(q.cx - PX(t) - .5, q.cy - PY(t) - .5) })).filter(q => q.d <= 7).sort((a, b) => a.d - b.d).slice(0, max) : []; },
+    touchPos() { const t = things.find(q => same(q.u, touch)) || (() => { const p = (M?.props || []).find(q => q.id === touch?.prop); return p && { cx: p.x + p.s / 2, cy: p.y + p.s / 2, r: p.s / 2 }; })(); return t ? { x: W / 2 + (t.cx - cam.x) * cam.z, y: H / 2 + (t.cy - cam.y) * cam.z, r: t.r * cam.z, w: W, h: H } : null; },
+    canGo(u) { const p = u?.prop ? M.props.find(q => q.id === u.prop) : u; return !!p && canWalk() && !!actor() && !ROOM.lockMove && (casual() ? !Grid.opaque(M, Math.floor(p.x), Math.floor(p.y)) : !!reachInfo?.r.stops.has(Math.floor(p.y) * M.w + Math.floor(p.x))); }, goTo(u) { const p = u?.prop ? M.props.find(q => q.id === u.prop) : u; if (p) act('MOVE', { id: actor() || undefined, x: Math.floor(p.x), y: Math.floor(p.y) }); }, get cam() { return { x: Math.round(cam.x), y: Math.round(cam.y), z: cam.z }; }, tokenPos(id) { const t = M?.tokens[id], d = D(id); return t && d ? { x: W / 2 + (d.x + t.size / 2 - cam.x) * cam.z, y: H / 2 + (d.y + t.size / 2 - cam.y) * cam.z, r: t.size * cam.z / 2, w: W, h: H } : null; }, screenOf(x, y) { return [W / 2 + (x + .5 - cam.x) * cam.z, H / 2 + (y + .5 - cam.y) * cam.z]; }, moveLeft: () => { const a = actor(); return a ? moveLeft(a) : 0; }, targets };
 })();

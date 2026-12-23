@@ -23,7 +23,7 @@ class P {
   await new Promise(r => srv.stdout.on('data', d => /พร้อมใช้งาน/.test(d) && r()));
   const dm = new P(), a = new P(); assert((await dm.call('login', { username: 'dm', password: 'test-only-pw' })).token); await a.call('register', { username: 'aaa', password: 'pw-aaa' });
   await a.call('saveCharacter', { name: 'aaa', classKey: 'fighter', raceKey: 'human', charClass: 'fighter', stats: { STR: 16, DEX: 14, CON: 14, INT: 10, WIS: 10, CHA: 10 }, maxHp: 40, maxSp: 5, ac: 14, speed: '30ft', startWeapon: { name: 'ดาบยาว', damage: '1d8' } });
-  const { code } = await dm.call('createRoom', { name: 't' }); assert((await a.call('joinRoom', { code })).ok); await wait(30); const map = () => dm.room.map;
+  const { code } = await dm.call('createRoom', { name: 't' }); await dm.ok('SET_OPT', { k: 'askUse', v: false }); assert((await a.call('joinRoom', { code })).ok); await wait(30); const map = () => dm.room.map;
   assert.equal(dm.room.tales.places.length, Places.list.length); assert.equal(a.room.tales, undefined); await a.bad('MAP_PLACE', { id: 'inn' }, /DM/); await dm.bad('MAP_PLACE', { id: 'nope' }, /ไม่พบ/); pass('รายการแมพส่งให้ DM เท่านั้น');
 
   let foes = 0, hid = 0; const fits = {}; for (const p of Places.list) {

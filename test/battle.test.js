@@ -19,7 +19,7 @@ const hero = (name, classKey, extra = {}) => ({ name, classKey, raceKey: 'human'
   const dm = new P(), a = new P(), b = new P();
   assert((await dm.call('login', { username: 'dm', password: 'test-only-pw' })).ok);
   for (const [p, u, c] of [[a, 'aaa', 'fighter'], [b, 'bbb', 'wizard']]) { assert((await p.call('register', { username: u, password: 'pw-' + u })).ok); assert((await p.call('saveCharacter', hero(u, c))).ok); }
-  const { code } = await dm.call('createRoom', { name: 't' }); await dm.act('SET_OPT', { k: 'casual', v: false }); for (const p of [a, b]) assert((await p.call('joinRoom', { code })).ok); await wait(30);
+  const { code } = await dm.call('createRoom', { name: 't' }); await dm.act('SET_OPT', { k: 'casual', v: false }); await dm.act('SET_OPT', { k: 'askUse', v: false }); for (const p of [a, b]) assert((await p.call('joinRoom', { code })).ok); await wait(30);
   const T = (p, id) => p.room.map.tokens[id], A = 'p:aaa', B = 'p:bbb';
 
   // แมพเปล่าเพื่อคุมสถานการณ์

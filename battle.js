@@ -21,7 +21,17 @@ module.exports = function createBattle(S) {
     const has = (e, re) => e.statuses.some(s => re.test(s));
 
     // ---------------------------------------------------------------- scenes
-    const scene = (room) => room.scenes?.find(s => s.id === room.sceneId) || null;
+    // ผู้เล่นแต่ละคนอยู่คนละแมพได้: room.at = { ชื่อผู้เล่น: แมพ } ไม่มีในนี้ = อยู่กับแมพหลัก (room.sceneId)
+    // ทุกคำสั่งทำงาน "บนแมพที่คนสั่งมองอยู่" (focus) โค้ดกติกาข้างล่างจึงเรียก scene(room) ได้เหมือนมีแมพเดียว
+    const focus = new WeakMap(), byId = (room, id) => (id && room.scenes?.find(s => s.id === id)) || null, mainScene = (room) => byId(room, room.sceneId);
+    const scene = (room) => byId(room, focus.get(room)) || mainScene(room);
+    function on(room, id, fn) { const had = focus.has(room), was = focus.get(room); if (byId(room, id)) focus.set(room, id); else focus.delete(room); try { return fn(); } finally { if (had) focus.set(room, was); else focus.delete(room); } }
+    const whereIs = (room, k) => byId(room, room.at?.[k]) ? room.at[k] : room.sceneId, crew = (room, sc) => room.members.filter(k => U(k)?.character && whereIs(room, k) === sc?.id);
+    const split = (room) => new Set(room.members.filter(k => U(k)?.character).map(k => whereIs(room, k))).size > 1, occupied = (room, sc) => !!sc && (sc.id === room.sceneId || crew(room, sc).length > 0);
+    const homeOf = (room, id) => scene(room)?.tokens[id] ? scene(room) : room.scenes?.find(s => s.tokens[id]) || null;
+    // การต่อสู้มีได้ทีละที่ คนที่อยู่แมพอื่นเดินสำรวจต่อได้ตามปกติ
+    const fightScene = (room) => room.combat.active ? byId(room, room.combat.sceneId) || mainScene(room) : null, calm = () => ({ active: false, round: 1, turn: 0, order: [] });
+    const fight = (room) => !room.combat.active || fightScene(room) === scene(room) ? room.combat : calm();
     function makeScene(o) {
         const m = Grid.generate(o.theme, o.w, o.h, o.seed);
         const sc = { id: uid('sc'), name: o.name || Grid.THEMES[m.theme].n, theme: m.theme, w: m.w, h: m.h, cells: m.cells, spawn: m.spawn, light: m.light,
@@ -30,13 +40,27 @@ module.exports = function createBattle(S) {
     }
     function ensure(room) {
         if (!room.scenes?.length) { const { sc } = makeScene({ theme: 'dungeon', w: 34, h: 24, seed: rand(1e9) }); if (room.casual) sc.light = 'bright'; room.scenes = [sc]; room.sceneId = sc.id; }
-        if (!scene(room)) room.sceneId = room.scenes[0].id;
+        if (!mainScene(room)) room.sceneId = room.scenes[0].id;
         if (room.autoRules === undefined) room.autoRules = true;
-        const sc = scene(room);
+        const at = room.at = room.at || {}, here = room.members.filter(k => ent(room, 'p:' + k)); for (const k of Object.keys(at)) if (!room.members.includes(k) || !byId(room, at[k])) delete at[k];
+        // ไม่มีใครเหลือที่แมพหลักแล้ว: แมพที่มีคนมากสุดเป็นแมพหลักแทน
+        if (here.length && !here.some(k => whereIs(room, k) === room.sceneId)) { const n = {}; for (const k of here) n[at[k]] = (n[at[k]] || 0) + 1; room.sceneId = Object.keys(n).sort((a, b) => n[b] - n[a])[0]; }
+        for (const k of Object.keys(at)) if (at[k] === room.sceneId) delete at[k];
         for (const s of room.scenes) for (const id of Object.keys(s.tokens)) if (!ent(room, id)) delete s.tokens[id];
-        for (const k of room.members) { const id = 'p:' + k; if (!sc.tokens[id] && ent(room, id)) place(room, sc, id, sc.spawn); }
-        return sc;
+        for (const k of here) { const id = 'p:' + k, own = byId(room, whereIs(room, k)); for (const s of room.scenes) if (s !== own) stash(s, k); if (!own.tokens[id]) place(room, own, id, own.last?.[k] || own.spawn); }
+        return scene(room);
     }
+    // ออกจากแมพ: จำที่ยืนล่าสุดไว้ กลับมาเมื่อไรจะยืนที่เดิม
+    function stash(sc, k) { const t = sc.tokens['p:' + k]; if (!t) return; (sc.last = sc.last || {})[k] = { x: t.x, y: t.y }; delete sc.tokens['p:' + k]; }
+    function moveTo(room, k, sc, pos) {
+        const old = byId(room, whereIs(room, k)); if (old !== sc) { stash(old, k); if (fightScene(room) === old) quit(room, k); } (room.at = room.at || {})[k] = sc.id; delete sc.tokens['p:' + k]; place(room, sc, 'p:' + k, pos || sc.last?.[k] || sc.spawn); touch(room);
+    }
+    // ผู้เล่นเดินออกจากการต่อสู้ไปแมพอื่น คนสุดท้ายออก = จบการต่อสู้
+    function quit(room, k) {
+        const c = room.combat, i = c.order.findIndex(o => o.type === 'player' && o.id === k); if (i < 0) return; if (!c.order.some(o => o.type === 'player' && o.id !== k)) return endFight(room);
+        if (room.action && [room.action.actor, room.action.target].some(o => o.type === 'player' && o.id === k)) room.action = null; if (i === c.turn) advanceTurn(room, 1); S.removeFromCombat(room, 'player', k);
+    }
+    function endFight(room) { if (!room.combat.active) return; combatEnd(room); room.combat = calm(); room.action = null; sys(room, '🕊️ การต่อสู้สิ้นสุดลง'); }
     const touch = (room) => visCache.delete(room);
 
     // ---------------------------------------------------------------- creatures: one shape for players and monsters
@@ -93,8 +117,8 @@ module.exports = function createBattle(S) {
 
     // ---------------------------------------------------------------- vision (ปาร์ตี้เห็นร่วมกัน)
     function vision(room) {
-        const hit = visCache.get(room); if (hit) return hit;
-        const sc = scene(room), n = sc.w * sc.h, vis = new Uint8Array(n);
+        const sc = scene(room); let memo = visCache.get(room); if (!memo) visCache.set(room, memo = new Map()); if (memo.has(sc)) return memo.get(sc);
+        const n = sc.w * sc.h, vis = new Uint8Array(n);
         if (!sc.fog) vis.fill(1);
         else {
             const lit = new Uint8Array(n);
@@ -108,7 +132,7 @@ module.exports = function createBattle(S) {
             let ex = null; for (let i = 0; i < n; i++) if (vis[i] && sc.explored[i] !== '1') { ex = ex || sc.explored.split(''); ex[i] = '1'; }
             if (ex) sc.explored = ex.join('');
         }
-        visCache.set(room, vis); return vis;
+        memo.set(sc, vis); return vis;
     }
     function seenByParty(room, id) {
         if (id[0] === 'p') return true;
@@ -122,10 +146,10 @@ module.exports = function createBattle(S) {
     function note(room, id, text, tone) { const l = sys(room, text, tone); if (!seenByParty(room, id)) l.secret = true; return l; }
 
     // ---------------------------------------------------------------- effects queue: ส่งไปพร้อมสถานะห้องครั้งถัดไป
-    function fx(room, e) { let q = fxq.get(room); if (!q) fxq.set(room, q = []); if (q.length < 200) q.push(e); }
+    function fx(room, e) { let q = fxq.get(room); if (!q) fxq.set(room, q = []); if (!e.sc) e.sc = ((e.id && homeOf(room, e.id)) || scene(room))?.id; if (q.length < 200) q.push(e); }     // sc = เกิดที่แมพไหน
     function takeFx(room) { const q = fxq.get(room) || []; fxq.delete(room); return q.filter(f => f.k !== 'victory').concat(q.filter(f => f.k === 'victory')); }     // ฉลองหลังเอฟเฟกต์อื่นเล่นจบ
-    function filterFx(room, list, isDM) {
-        if (isDM || !list.length) return list;
+    function filterFx(room, list, isDM, me) {
+        const here = scene(room)?.id; list = list.filter(f => f.sc === here && (isDM || !f.who || f.who.includes(me))); if (isDM || !list.length) return list;
         const sc = scene(room), vis = vision(room), see = (x, y) => vis[Math.min(sc.h - 1, Math.round(y)) * sc.w + Math.min(sc.w - 1, Math.round(x))] === 1;
         return list.map(f => {
             if (f.secret) return null;
@@ -139,7 +163,7 @@ module.exports = function createBattle(S) {
             return f;
         }).filter(Boolean);
     }
-    const spot = (room, e) => { const t = scene(room).tokens[e.id]; return t ? { x: px(t) + (e.size - 1) / 2, y: py(t) + (e.size - 1) / 2 } : null; };
+    const spot = (room, e) => { const t = homeOf(room, e.id)?.tokens[e.id]; return t ? { x: px(t) + (e.size - 1) / 2, y: py(t) + (e.size - 1) / 2 } : null; };
 
     // ---------------------------------------------------------------- damage / healing / conditions
     // type = ชนิดดาเมจ ใช้คิดว่าแพ้หรือทน o.raw = ไม่คิดการทน (พรสวรรค์เวทเจาะเกราะ)
@@ -245,7 +269,7 @@ module.exports = function createBattle(S) {
         return all.filter(m => seen.includes(m) || (tk(m) && (near(tk(m), seen.map(tk), 5) || (tk(m).hidden && near(tk(m), party, 12)))));
     }
     const elsewhere = (room, m) => !m.down && !(m.ally ? inCombat(room, { ...m, ally: false }) : inCombat(room, m));
-    const joiners = (room) => room.combat.active ? room.monsters.filter(m => inCombat(room, m) && scene(room).tokens['m:' + m.id] && seenByParty(room, 'm:' + m.id) && !room.combat.order.some(o => o.type === 'monster' && o.id === m.id)) : [];
+    const joiners = (room) => fight(room).active ? room.monsters.filter(m => inCombat(room, m) && scene(room).tokens['m:' + m.id] && seenByParty(room, 'm:' + m.id) && !room.combat.order.some(o => o.type === 'monster' && o.id === m.id)) : [];
     const outOfFight = (room, o) => { if (o.type !== 'player') return false; const ds = U(o.id)?.character?.deathSaves; return U(o.id)?.character?.hp <= 0 && (ds?.f >= 3 || ds?.s >= 3); };
     const moveLeft = (room, e) => { const r = room.combat.res || { moved: 0, dash: 0 }; return Math.max(0, speedSquares(e) * (1 + r.dash) - r.moved); };
 
@@ -284,7 +308,7 @@ module.exports = function createBattle(S) {
             const cells = Grid.pathTo(m, r, k % sc.w, Math.floor(k / sc.w)); cells[0] = from; cells[cells.length - 1] = end; pts = [from];     // ตัดมุมให้เส้นทางตรงที่สุด
             for (let i = 0; i < cells.length - 1;) { let j = cells.length - 1; while (j > i + 1 && !clear(cells[i], cells[j])) j--; pts.push(cells[j]); i = j; }
         }
-        const c = room.combat, seen = !c.active && e.type === 'player' ? knownFoes(room, sc) : null; let seg = [from], last = t.y * sc.w + t.x, stop = false;
+        const c = fight(room), seen = !c.active && e.type === 'player' ? knownFoes(room, sc) : null; let seg = [from], last = t.y * sc.w + t.x, stop = false;
         const flush = () => { if (seg.length > 1) fx(room, { k: 'move', id: e.id, path: seg, free: true }); seg = [[px(t), py(t)]]; };
         for (let i = 1; i < pts.length && !stop; i++) {
             const [a, b] = [pts[i - 1], pts[i]], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * 4) || 1;
@@ -303,7 +327,7 @@ module.exports = function createBattle(S) {
         for (const sc of room.scenes || []) { const seen = new Set(); for (const [id, t] of Object.entries(sc.tokens)) { const e = ent(room, id); if (!e) continue; const at = { x: t.x, y: t.y }; put(sc, t, at.x, at.y); if (!e.alive) continue; const mine = Grid.footprint({ ...at, size: e.size }).map(([x, y]) => y * sc.w + x); if (mine.some(k => seen.has(k))) place(room, sc, id, at); for (const [x, y] of Grid.footprint({ x: t.x, y: t.y, size: e.size })) seen.add(y * sc.w + x); } } touch(room);
     }
     function walk(room, e, path) {      // เดินทีละช่อง: โจมตีฉวยโอกาส กับดัก พื้นอันตราย และหยุดเมื่อเจอศัตรูใหม่
-        const sc = scene(room), t = sc.tokens[e.id], c = room.combat, ox = px(t), oy = py(t); put(sc, t, t.x, t.y); let seg = [[ox, oy]], spent = 0;
+        const sc = scene(room), t = sc.tokens[e.id], c = fight(room), ox = px(t), oy = py(t); put(sc, t, t.x, t.y); let seg = [[ox, oy]], spent = 0;
         const flush = () => { if (seg.length > 1) fx(room, { k: 'move', id: e.id, path: seg }); seg = [[t.x, t.y]]; };
         const seen = !c.active && e.type === 'player' ? knownFoes(room, sc) : null;
         for (let i = 1; i < path.length; i++) {
@@ -378,14 +402,14 @@ module.exports = function createBattle(S) {
         if (has(b, /Prone/)) { if (near) { adv++; why.push('เป้าหมายล้มอยู่'); } else { dis++; why.push('เป้าหมายหมอบอยู่'); } }
         if (has(b, /Invisible|Hidden/)) { dis++; why.push(has(b, /Hidden/) ? 'เป้าหมายซ่อนตัวอยู่' : 'เป้าหมายล่องหน'); }
         if (has(a, /Invisible|Hidden/)) { adv++; why.push(has(a, /Hidden/) ? 'โจมตีจากที่ซ่อน' : 'ผู้โจมตีล่องหน'); }
-        if (has(b, /Glowing/)) { adv++; why.push('เป้าหมายเรืองแสง'); } if (room.combat.helped?.[a.id]) { adv++; why.push('เพื่อนช่วยเปิดทาง'); }
+        if (has(b, /Glowing/)) { adv++; why.push('เป้าหมายเรืองแสง'); } if (fight(room).helped?.[a.id]) { adv++; why.push('เพื่อนช่วยเปิดทาง'); }
         if (has(a, /Poisoned|Blinded|Restrained|Prone|Frightened|Charmed|Rattled/)) { dis++; why.push('ผู้โจมตีติดสถานะ'); }
         if (a.type === 'monster' && a.obj.tr) {
             if (trait(a, 'pack') && B && others(room, sc, a).some(x => x.type === a.type && !x.ally && !helpless(x) && Grid.dist(B, body(room, sc, x)) <= 1)) { adv++; why.push('รุมกัด'); }
-            if (trait(a, 'ambush') && room.combat.active && room.combat.round === 1) { adv++; why.push('ซุ่มโจมตี'); } if (trait(a, 'blood') && b.hp < b.maxHp) { adv++; why.push('ได้กลิ่นเลือด'); }
+            if (trait(a, 'ambush') && fight(room).active && room.combat.round === 1) { adv++; why.push('ซุ่มโจมตี'); } if (trait(a, 'blood') && b.hp < b.maxHp) { adv++; why.push('ได้กลิ่นเลือด'); }
             if (trait(a, 'shade')) { if (sc.light === 'dark') { adv++; why.push('กลืนกับเงา'); } else { dis++; why.push('แสงจ้าเกินไป'); } }
         }
-        if (room.combat.dodge?.[b.id] && b.alive) { dis++; why.push('เป้าหมายตั้งท่าหลบ'); }
+        if (fight(room).dodge?.[b.id] && b.alive) { dis++; why.push('เป้าหมายตั้งท่าหลบ'); }
         return { mode: adv && !dis ? 'ADV' : dis && !adv ? 'DIS' : 'NORMAL', why, cover: cov, dist, near };
     }
     function rollLog(room, u, e, r, o) {
@@ -448,7 +472,7 @@ module.exports = function createBattle(S) {
         const grown = isP && !sp.cost && !usesW && !sp.once ? Rules.timesDice(sp.dmg, Rules.cantripDice(pr.lvl)) : sp.dmg, dice = grown.replace(/W/g, wp.base) + (/W/.test(sp.dmg) ? signed(wp.ab) : '') + (up ? '+' + Rules.timesDice(sp.up, up) : '');
         const dt = sp.dt || (usesW && sp.fx === 'slash' ? wp.dt : Rules.typeOfFx(sp.fx)), raw = isP && Rules.hasFeat(e.obj, 'pierce'), strike1 = usesW && sp.kind === 'attack';
         const cells = Math.max(1, Math.round(sp.size / FT)), aim = { x: int(p.x, 0, sc.w - 1, 0), y: int(p.y, 0, sc.h - 1, 0) };
-        const pay = () => { if (isP) { e.obj.sp -= sp.cost + up; if (sp.once) e.obj.cards = e.obj.cards.filter(c => c.id !== sp.id); } else if (sp.rc) (e.obj.cd = e.obj.cd || {})[sp.id] = sp.rc; const res = room.combat.active && room.combat.res; if (res) { if (strike1 && isP) spendStrike(e, res); else { res.acted = true; res.left = 0; } } if (sc.tokens[e.id]) delete sc.tokens[e.id].hidden; if (sp.kind !== 'attack') dropStatus(e.obj, /Hidden/); };
+        const pay = () => { if (isP) { e.obj.sp -= sp.cost + up; if (sp.once) e.obj.cards = e.obj.cards.filter(c => c.id !== sp.id); } else if (sp.rc) (e.obj.cd = e.obj.cd || {})[sp.id] = sp.rc; const res = fight(room).active && room.combat.res; if (res) { if (strike1 && isP) spendStrike(e, res); else { res.acted = true; res.left = 0; } } if (sc.tokens[e.id]) delete sc.tokens[e.id].hidden; if (sp.kind !== 'attack') dropStatus(e.obj, /Hidden/); };
         const canSee = (x, y) => !isP || !sc.fog || vision(room)[y * sc.w + x] === 1;
         const far = (x, y) => !room.casual && Grid.dist(A, { x, y }) * FT > range;
 
@@ -528,7 +552,7 @@ module.exports = function createBattle(S) {
         const id = currentId(room), e = id && ent(room, id), sc = scene(room), res = room.combat.res, u = U(room.dm);
         if (!e || e.type !== 'monster' || !e.alive || res?.acted) return false;
         res.acted = true; if (helpless(e)) { note(room, id, `💤 ${e.name} ขยับไม่ได้`); return true; }
-        let targets = room.members.map(k => ent(room, 'p:' + k)).filter(t => t?.alive); if (!targets.length) return true; const plain = targets.filter(t => !has(t, /Hidden|Invisible/)); if (plain.length) targets = plain;
+        let targets = crew(room, sc).map(k => ent(room, 'p:' + k)).filter(t => t?.alive); if (!targets.length) return true; const plain = targets.filter(t => !has(t, /Hidden|Invisible/)); if (plain.length) targets = plain;
         const multi = Math.max(1, e.obj.multi || 1);
         if (!sc.tokens[id]) { for (let i = 0; i < multi; i++) strike(targets[rand(targets.length) - 1], i > 0); return true; }
         const can = (t) => sc.tokens[t.id] && !attackInfo(room, e, t, e.range).err && attackInfo(room, e, t, e.range).dist <= Math.max(1, e.range / FT), prey = () => targets.filter(t => ent(room, t.id)?.alive).filter(can).sort((a, b) => a.hp - b.hp)[0];
@@ -570,17 +594,18 @@ module.exports = function createBattle(S) {
         mode: info.mode, why: info.why, near: info.near, style: e.range > 10 ? 'arrow' : 'slash', dt: e.obj.dt || 'slash', stage: 'roll_hit', hit: null, dmgResult: null });
     function schedule(room) {
         const id = currentId(room); if (!room.autoMon || !id || id[0] !== 'm' || autoTimers.has(room.code) || !socketsIn(room.code).length) return;
-        if (!room.members.some(k => U(k)?.character?.hp > 0)) return;
+        const at = fightScene(room); if (!crew(room, at).some(k => U(k).character.hp > 0)) return;
         const c = room.combat, sig = `${c.round}:${c.turn}:${id}`, same = () => db.rooms[room.code] === room && room.autoMon && room.combat.active && `${room.combat.round}:${room.combat.turn}:${currentId(room)}` === sig;
         const later = (ms, fn) => { const t = setTimeout(() => { autoTimers.delete(room.code); if (same()) fn(); else schedule(room); }, ms); t.unref?.(); autoTimers.set(room.code, t); };
         const finish = () => later(3400, () => { advanceTurn(room, 1); broadcast(room); });
         if (c.res?.acted) return finish();
-        later(1500, () => { monsterTurn(room); finish(); broadcast(room); });
+        later(1500, () => { on(room, at.id, () => monsterTurn(room)); finish(); broadcast(room); });
     }
 
     // ---------------------------------------------------------------- view
-    function view(room, me, isDM, editId) {
-        const edit = isDM && editId && editId !== room.sceneId && room.scenes.find(s => s.id === editId), sc = edit || scene(room), n = sc.w * sc.h, vis = edit ? new Uint8Array(n).fill(1) : vision(room); let cells = sc.cells, v = '';
+    // แมพที่ไม่มีใครอยู่ (edit) DM เห็นทั้งแผ่น แมพที่มีผู้เล่นอยู่ DM เห็นด้วยว่าผู้เล่นมองเห็นถึงไหน
+    function view(room, me, isDM) {
+        const sc = scene(room), edit = isDM && !occupied(room, sc), n = sc.w * sc.h, vis = edit ? new Uint8Array(n).fill(1) : vision(room); let cells = sc.cells, v = '';
         if (!isDM && sc.fog) cells = [...cells].map((c, i) => sc.explored[i] === '1' ? c : '?').join('');
         for (let i = 0; i < n; i++) v += vis[i] ? '1' : '0';
         let walls = sc.walls || undefined; if (walls && !isDM && sc.fog) { const ex = (x, y) => x < sc.w && y < sc.h && sc.explored[y * sc.w + x] === '1'; walls = [...walls].map((c, i) => { const x = i % sc.w, y = i / sc.w | 0, k = parseInt(c, 16), me1 = ex(x, y); return ((me1 || ex(x + 1, y) ? k & 3 : 0) | (me1 || ex(x, y + 1) ? k & 12 : 0)).toString(16); }).join(''); }
@@ -591,12 +616,12 @@ module.exports = function createBattle(S) {
         }
         return { id: sc.id, name: sc.name, theme: sc.theme, w: sc.w, h: sc.h, cells, walls, vis: v, explored: isDM ? sc.explored : undefined, light: sc.light, fog: sc.fog, bg: sc.bg, bgFit: sc.bgFit || undefined, fresh: Places.fresh(sc)?.filter(i => cells[i < 0 ? -1 - i : i] !== '?'), lines: sc.lines !== false, tokens, spawn: isDM ? sc.spawn : undefined,
             traps: isDM ? sc.traps : sc.traps.filter(t => t.found && sc.explored[t.y * sc.w + t.x] === '1').map(({ x, y }) => ({ x, y, found: true })), 
-            props: (sc.props || []).filter(q => isDM || (!q.hide && (!sc.fog && sc.light !== 'dark' || sc.explored[Math.min(sc.h - 1, Math.floor(q.y)) * sc.w + Math.min(sc.w - 1, Math.floor(q.x))] === '1'))).map(q => isDM ? q : { ...q, note: undefined, hide: undefined }),
-            live: isDM ? !edit : undefined, liveId: isDM ? room.sceneId : undefined, scenes: isDM ? room.scenes.map(s => ({ id: s.id, name: s.name, theme: s.theme, w: s.w, h: s.h, bg: s.bg || undefined, story: s.story || undefined, foes: Object.keys(s.tokens).filter(k => k[0] === 'm').length })) : undefined, canUndo: isDM ? !!undo.get(sc)?.u.length : undefined, canRedo: isDM ? !!undo.get(sc)?.r.length : undefined };
+            props: (sc.props || []).filter(q => isDM || shown(sc, q)).map(q => ({ ...q, can: touchable(q), ...(isDM ? {} : { note: undefined, hide: undefined, use: undefined }) })),
+            live: isDM ? !edit : undefined, liveId: isDM ? room.sceneId : undefined, scenes: isDM ? room.scenes.map(s => ({ id: s.id, name: s.name, theme: s.theme, w: s.w, h: s.h, bg: s.bg || undefined, story: s.story || undefined, foes: Object.keys(s.tokens).filter(k => k[0] === 'm').length, who: crew(room, s) })) : undefined, canUndo: isDM ? !!undo.get(sc)?.u.length : undefined, canRedo: isDM ? !!undo.get(sc)?.r.length : undefined };
     }
 
     // ---------------------------------------------------------------- actions -> error string | undefined
-    const DM_ACTS = ['ATK_APPROVE', 'ATK_REJECT', 'MON_ATTACK', 'MON_AUTO', 'MAP_GEN', 'MAP_SWITCH', 'MAP_DELETE', 'MAP_PAINT', 'MAP_FOG', 'MAP_SET', 'MAP_TRAP', 'MAP_UNDO', 'MAP_SPAWN', 'MAP_GATHER', 'MAP_REDO', 'MAP_PROP', 'MAP_PROP_DEL', 'MAP_RESIZE', 'MAP_FIT', 'MAP_EDGE', 'MAP_COPY', 'MAP_IMPORT', 'PLACE', 'PLACE_MANY', 'UNPLACE', 'TOKEN_HIDE', 'SET_OPT', 'RESET_ACTION', 'REWARD_ALL', 'LEGEND'];
+    const DM_ACTS = ['ATK_APPROVE', 'ATK_REJECT', 'MON_ATTACK', 'MON_AUTO', 'MAP_GEN', 'MAP_SWITCH', 'MAP_DELETE', 'MAP_PAINT', 'MAP_FOG', 'MAP_SET', 'MAP_TRAP', 'MAP_UNDO', 'MAP_SPAWN', 'MAP_GATHER', 'MAP_REDO', 'MAP_PROP', 'MAP_PROP_DEL', 'MAP_RESIZE', 'MAP_FIT', 'MAP_EDGE', 'MAP_COPY', 'MAP_IMPORT', 'PLACE', 'PLACE_MANY', 'UNPLACE', 'TOKEN_HIDE', 'SET_OPT', 'RESET_ACTION', 'REWARD_ALL', 'LEGEND', 'MAP_SEND'];
     const ACTS = new Set([...DM_ACTS, 'LOOK', 'MOVE', 'INTERACT', 'PING', 'DASH', 'DISENGAGE', 'DODGE', 'STAND', 'HELP', 'HIDE', 'READY', 'GRAPPLE', 'LEGEND', 'LEVEL_PICK', 'CAST', 'ATK_DECLARE', 'ATK_CANCEL', 'ATK_HIT', 'ATK_DMG']);
     // ห้องสร้างแมพ: แก้แผ่นอื่นได้โดยผู้เล่นยังอยู่แผ่นเดิม (p.scene) และย้อน/ทำซ้ำได้ทั้งพื้น ของตกแต่ง กับดัก ขนาด
     const SCENE_ACTS = new Set(['MAP_PAINT', 'MAP_UNDO', 'MAP_REDO', 'MAP_FOG', 'MAP_SET', 'MAP_TRAP', 'MAP_SPAWN', 'MAP_PROP', 'MAP_PROP_DEL', 'MAP_RESIZE', 'MAP_FIT', 'MAP_EDGE', 'PLACE', 'PLACE_MANY', 'UNPLACE', 'TOKEN_HIDE']);
@@ -606,7 +631,29 @@ module.exports = function createBattle(S) {
     const snap = (sc) => { const u = hist(sc); u.u.push(pack(sc)); if (u.u.length > 40) u.u.shift(); u.r = []; };
     function timeTravel(room, sc, from, to) { if (!from.length) return false; to.push(pack(sc)); const { explored, ...o } = JSON.parse(from.pop()), same = o.w === sc.w && o.h === sc.h; Object.assign(sc, o); if (!same) sc.explored = explored; refit(room, sc); return true; }
     function refit(room, sc) { for (const id of Object.keys(sc.tokens)) { const e = ent(room, id), t = sc.tokens[id]; if (e && (t.x + e.size > sc.w || t.y + e.size > sc.h)) place(room, sc, id, { x: Math.min(t.x, sc.w - 1), y: Math.min(t.y, sc.h - 1) }); } touch(room); }
-    function cleanProp(sc, p, old = {}) { const g = (k, d) => p[k] === undefined ? old[k] ?? d : p[k]; return { id: old.id || uid('pr'), x: Math.round(Math.max(0, Math.min(sc.w - .5, +g('x', 0) || 0)) * 2) / 2, y: Math.round(Math.max(0, Math.min(sc.h - .5, +g('y', 0) || 0)) * 2) / 2, s: int(g('s', 1), 1, 6, 1), ic: /^[a-z0-9-]{1,40}$/.test(g('ic', '')) ? g('ic', '') : '', tx: str(g('tx', ''), 60), note: str(g('note', ''), 400), hide: !!g('hide', false), c: int(g('c', 0), 0, 7, 0) }; }
+    function cleanProp(sc, p, old = {}) { const g = (k, d) => p[k] === undefined ? old[k] ?? d : p[k]; return { id: old.id || uid('pr'), x: Math.round(Math.max(0, Math.min(sc.w - .5, +g('x', 0) || 0)) * 2) / 2, y: Math.round(Math.max(0, Math.min(sc.h - .5, +g('y', 0) || 0)) * 2) / 2, s: int(g('s', 1), 1, 6, 1), ic: /^[a-z0-9-]{1,40}$/.test(g('ic', '')) ? g('ic', '') : '', tx: str(g('tx', ''), 60), note: str(g('note', ''), 400), hide: !!g('hide', false), c: int(g('c', 0), 0, 7, 0), use: p.use === undefined ? old.use : !!p.use }; }
+    // ---------- สิ่งที่ผู้เล่นกดขอได้: ของที่ DM วาง ประตู และหีบ ของแต่งฉากเฉย ๆ ไม่นับ เว้นแต่ DM เปิดไว้
+    const DECOR = new Set(['wooden-chair', 'torch', 'column-vase', 'spider-web', 'pine-tree', 'forest', 'tree-roots', 'bleeding-wound', 'village']), touchable = (q) => q.use ?? !!(q.note || (q.ic && (q.tx || !DECOR.has(q.ic))));
+    const shown = (sc, q) => !q.hide && ((!sc.fog && sc.light !== 'dark') || sc.explored[Math.min(sc.h - 1, Math.floor(q.y)) * sc.w + Math.min(sc.w - 1, Math.floor(q.x))] === '1'), THING = { '+': 'ประตู', '/': 'ประตู', X: 'ประตูที่ล็อกอยู่', C: 'หีบ', c: 'หีบที่เปิดแล้ว' };
+    function thing(room, u) {
+        const sc = scene(room); if (!u || typeof u !== 'object') return null;
+        if (u.prop) { const q = (sc.props || []).find(x => x.id === u.prop); return q && shown(sc, q) && touchable(q) ? { prop: q.id, n: q.tx || 'ของตรงนี้', ic: q.ic, at: { x: Math.floor(q.x + (q.s - 1) / 2), y: Math.floor(q.y + (q.s - 1) / 2) } } : null; }
+        const x = int(u.x, 0, sc.w - 1, 0), y = int(u.y, 0, sc.h - 1, 0); if (!shown(sc, { x, y })) return null;
+        if (u.side === 'r' || u.side === 'b') { const v = Grid.edge(sc, x, y, u.side); return v === 2 || v === 3 ? { x, y, side: u.side, n: 'ประตู', open: v === 3, at: { x, y } } : null; }
+        const ch = sc.cells[y * sc.w + x]; return THING[ch] ? { x, y, ch, n: THING[ch], open: ch === '/', at: { x, y } } : null;
+    }
+    // DM อนุญาตแล้ว: ประตูเปิดหรือปิด หีบเปิด ของถูกหยิบไป ไม่ต้องยืนติดและไม่ต้องทอยซ้ำ
+    function operate(room, me, u) {
+        const sc = scene(room), { x, y } = u, i = y * sc.w + x, set = (v) => { sc.cells = sc.cells.slice(0, i) + v + sc.cells.slice(i + 1); touch(room); vision(room); };
+        if (u.prop) { sc.props = sc.props.filter(q => q.id !== u.prop); return; }
+        if (u.side) { const v = Grid.edge(sc, x, y, u.side); if (v !== 2 && v !== 3) return; sc.walls = Grid.setEdge(sc, x, y, u.side, v === 2 ? 3 : 2); touch(room); vision(room); fx(room, { k: 'door', x: x + (u.side === 'r' ? .5 : 0), y: y + (u.side === 'b' ? .5 : 0), open: v === 2 }); return; }
+        const ch = sc.cells[i]; if (ch === 'C') return openChest(room, sc, me, x, y, set); if (ch === '+' || ch === 'X') { set('/'); fx(room, { k: 'door', x, y, open: true }); } else if (ch === '/' && !cellsOf(room, sc, Object.keys(sc.tokens).map(id => ent(room, id)).filter(Boolean)).has(i)) { set('+'); fx(room, { k: 'door', x, y }); }
+    }
+    function openChest(room, sc, me, x, y, set) {
+        const gold = (rand(6) + rand(6)) * 5, stock = (U(room.dm).shop || []).filter(it => it.price <= 80 && it.price > 0), it = rand(2) === 1 && stock.length ? stock[rand(stock.length) - 1] : null;
+        me.obj.gold += gold; if (it) addToInv(me.obj, it, 1); set('c'); fx(room, { k: 'chest', x, y, text: `+${gold} G` });
+        addLog(room, { kind: 'loot', text: `🎁 ${me.name} เปิดหีบสมบัติ!`, lines: [`💰 ${gold} G`, it && `${gl(it.icon)}${it.name}`].filter(Boolean) });
+    }
     const cleanFit = (f) => { if (!f || typeof f !== 'object') return null; const n = (v, a, b) => Math.round(clamp(+v || 0, a, b) * 1000) / 1000, o = { x: n(f.x, -200, 60), y: n(f.y, -200, 60), w: n(f.w, 0, 400), h: n(f.h, 0, 400) }; return o.w >= 1 && o.h >= 1 ? o : null; };
     function resize(room, sc, w, h) {
         const fill = sc.bg ? '.' : '#', re = (s, f) => { let o = ''; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) o += x < sc.w && y < sc.h ? s[y * sc.w + x] : f; return o; };
@@ -614,11 +661,11 @@ module.exports = function createBattle(S) {
     }
     // DM วางตัวละคร: วางได้ทุกที่ ทั้งบนกำแพงและของตกแต่ง ตามช่องจะไม่ให้ทับคนอื่น
     function putAt(room, sc, id, x, y, free) {
-        const m = ent(room, id); if (!m) return false; const live = scene(room), old = sc.tokens[id], from = old && [px(old), py(old)];
+        const m = ent(room, id); if (!m) return false; const old = sc.tokens[id], from = old && [px(old), py(old)]; if (id[0] === 'p' && whereIs(room, id.slice(2)) !== sc.id) moveTo(room, id.slice(2), sc, { x, y });
         if (id[0] === 'm') for (const s of room.scenes) if (s !== sc) delete s.tokens[id];
         const t = sc.tokens[id] ??= {}; put(sc, t, x, y, free, m.size);
         if (!free) { const busy = cellsOf(room, sc, others(room, sc, m)); if (Grid.footprint({ x: t.x, y: t.y, size: m.size }).some(([X, Y]) => busy.has(Y * sc.w + X))) place(room, sc, id, { x: t.x, y: t.y }); }
-        touch(room); if (sc === live) fx(room, from ? { k: 'glide', id, from, x: px(t), y: py(t) } : { k: 'drop', id, x: px(t), y: py(t) }); return true;
+        touch(room); fx(room, from ? { k: 'glide', id, from, x: px(t), y: py(t) } : { k: 'drop', id, x: px(t), y: py(t) }); return true;
     }
     const cellList = (sc, list) => (Array.isArray(list) ? list.slice(0, MAX_W * MAX_H) : []).map(c => [int(c?.[0], 0, sc.w - 1, 0), int(c?.[1], 0, sc.h - 1, 0)]);
 
@@ -627,7 +674,7 @@ module.exports = function createBattle(S) {
     // ใช้แรงบันดาลใจหนึ่งครั้ง
     const spark = (room, u) => { const ch = U(u.key)?.character; if (!ch?.insp) return false; ch.insp = false; sys(room, `✨ ${ch.name} ใช้แรงบันดาลใจ`, 'gold'); return true; };
     function handle(room, u, p) {
-        const t = p.type, isDM = room.dm === u.key, live = ensure(room), sc = isDM && p.scene && SCENE_ACTS.has(t) ? room.scenes.find(s => s.id === p.scene) || live : live, c = room.combat, cur = currentId(room), busy = room.action && room.action.stage !== 'done';
+        const t = p.type, isDM = room.dm === u.key, live = ensure(room), sc = isDM && p.scene && SCENE_ACTS.has(t) ? room.scenes.find(s => s.id === p.scene) || live : live, c = fight(room), cur = c.active ? currentId(room) : null, busy = room.action && room.action.stage !== 'done' && (c.active || !room.combat.active);
         if (DM_ACTS.includes(t) && !isDM) return 'คำสั่งนี้สำหรับ DM เท่านั้น'; if (!sc.props) sc.props = [];
         const mine = 'p:' + u.key;
         const actorId = isDM ? (cur?.[0] === 'm' ? cur : null) : mine;             // ใครเป็นคนลงมือ
@@ -651,6 +698,7 @@ module.exports = function createBattle(S) {
                 const spent = walk(room, m, Grid.pathTo(mp, r, x, y)); if (counted) c.res.moved += spent; return;
             }
             case 'INTERACT': {
+                if (!isDM && room.askUse !== false) return 'บอก DM ก่อนว่าจะทำอะไรกับสิ่งนี้';
                 const x = int(p.x, 0, sc.w - 1, 0), y = int(p.y, 0, sc.h - 1, 0), i = y * sc.w + x, ch = sc.cells[i], me = ent(room, mine);
                 if (p.side === 'r' || p.side === 'b') {        // ประตูบนเส้นระหว่างช่อง
                     const v = Grid.edge(sc, x, y, p.side), X = x + (p.side === 'r' ? 1 : 0), Y = y + (p.side === 'b' ? 1 : 0); if (v !== 2 && v !== 3) return 'ไม่มีประตูตรงนั้น';
@@ -667,9 +715,7 @@ module.exports = function createBattle(S) {
                     rollLog(room, u, me, { rolls: r.rolls, mod: b, total: r.total, sides: 20 }, { label: '1d20' + signed(b), reason: 'พังหรือสะเดาะประตูล็อก · ต้องได้ 13+', note: ok ? 'ประตูเปิดแล้ว!' : 'ยังไม่ขยับ' }); if (ok) set('/'); fx(room, { k: 'door', dice: true, x, y, open: ok, stuck: !ok }); return;
                 }
                 if (ch === 'c') return 'หีบนี้ว่างแล้ว'; if (isDM) { set('c'); return; }
-                const gold = (rand(6) + rand(6)) * 5, stock = (U(room.dm).shop || []).filter(it => it.price <= 80 && it.price > 0), it = rand(2) === 1 && stock.length ? stock[rand(stock.length) - 1] : null;
-                me.obj.gold += gold; if (it) addToInv(me.obj, it, 1); set('c'); fx(room, { k: 'chest', x, y, text: `+${gold} G` });
-                addLog(room, { kind: 'loot', text: `🎁 ${me.name} เปิดหีบสมบัติ!`, lines: [`💰 ${gold} G`, it && `${gl(it.icon)}${it.name}`].filter(Boolean) }); return;
+                openChest(room, sc, me, x, y, set); return;
             }
             case 'PING': fx(room, { k: 'ping', x: int(p.x, 0, sc.w - 1, 0), y: int(p.y, 0, sc.h - 1, 0), who: isDM ? 'DM' : displayName(u.key), tone: isDM ? 'gold' : '' }); return;
             case 'DASH': if (!c.active) return 'ใช้ระหว่างต่อสู้เท่านั้น'; if ((err = needAction())) return err; c.res.acted = true; c.res.dash += e.obj.raceKey === 'tabaxi' ? 2 : 1; if (e.obj.raceKey === 'orc') e.obj.thp = Math.max(e.obj.thp || 0, 2 + Math.floor((lvOf(e) - 1) / 4)); note(room, actorId, `💨 ${e.name} พุ่งตัว เดินได้เพิ่ม`); return;
@@ -679,7 +725,7 @@ module.exports = function createBattle(S) {
 
             // ---------- ท่าเพิ่มของโหมดจริงจัง
             case 'HELP': {
-                if (!c.active) return 'ใช้ระหว่างต่อสู้เท่านั้น'; if ((err = needAction())) return err; const b = ent(room, 'p:' + p.key); if (!b?.alive || b.id === e.id) return 'เลือกเพื่อนที่จะช่วย';
+                if (!c.active) return 'ใช้ระหว่างต่อสู้เท่านั้น'; if ((err = needAction())) return err; const b = ent(room, 'p:' + p.key); if (!b?.alive || b.id === e.id || !crew(room, sc).includes(b.key)) return 'เลือกเพื่อนที่จะช่วย';
                 c.res.acted = true; (c.helped = c.helped || {})[b.id] = actorId; sys(room, `🤝 ${e.name} ช่วยเปิดทางให้ ${b.name} โจมตีครั้งต่อไปได้เปรียบ`, 'good'); fx(room, { k: 'buff', id: b.id, ...spot(room, b), text: 'ได้เปรียบ' }); return;
             }
             case 'HIDE': {
@@ -717,7 +763,7 @@ module.exports = function createBattle(S) {
             case 'ATK_CANCEL': { const a = room.action; if (!a) return; if (!isDM && !(a.actor.id === u.key && a.stage === 'pending')) return 'ยกเลิกตอนนี้ไม่ได้'; if (a.stage !== 'done') unspend(room, a); room.action = null; return; }
             case 'MON_ATTACK': {
                 const m = ent(room, 'm:' + p.monsterId); if (!m?.alive) return 'ไม่พบมอนสเตอร์'; if (busy) return 'กำลังมีการโจมตีค้างอยู่';
-                const b = ent(room, 'p:' + p.target); if (!b) return 'เลือกผู้เล่นที่จะโจมตี'; const info = attackInfo(room, m, b, m.range); if (info.err) return info.err;
+                const b = ent(room, 'p:' + p.target); if (!b || !crew(room, sc).includes(b.key)) return 'เลือกผู้เล่นที่จะโจมตี'; const info = attackInfo(room, m, b, m.range); if (info.err) return info.err;
                 room.action = monsterAction(m, b, info, p); if (c.res) c.res.acted = true; rollHit(room, u); return;
             }
             case 'MON_AUTO': if (busy) return 'กำลังมีการโจมตีค้างอยู่'; if (!monsterTurn(room)) return cur?.[0] === 'm' ? 'มอนสเตอร์ตัวนี้ลงมือไปแล้ว' : 'ยังไม่ถึงตาของมอนสเตอร์'; return;
@@ -728,7 +774,7 @@ module.exports = function createBattle(S) {
             case 'CAST': {
                 const list = U(room.dm).spells || [], sp = (isDM ? (e?.obj.moves || []).concat(list) : Spells.known(ent(room, mine)?.obj, list)).find(s => s.id === p.spell); if (!sp) return 'ตัวละครนี้ใช้ท่านี้ไม่ได้';
                 if ((err = sp.kind === 'attack' && (sp.range === 'W' || /W/.test(sp.dmg)) ? needStrike() : needAction())) return err; if (isDM && e.obj.cd?.[sp.id]) return 'ท่านี้ยังไม่พร้อมใช้อีกครั้ง';
-                if (sp.kind === 'attack' && !c.active) return 'ต้องเริ่มการต่อสู้ก่อน'; if (!isDM && p.target && !seenByParty(room, String(p.target))) return 'มองไม่เห็นเป้าหมาย';
+                if (sp.kind === 'attack' && !c.active) return 'ต้องเริ่มการต่อสู้ก่อน'; if (!isDM && p.target && !seenByParty(room, String(p.target))) return 'มองไม่เห็นเป้าหมาย'; if (p.target && !sc.tokens[String(p.target)] && homeOf(room, String(p.target))) return 'อยู่คนละแมพกัน';
                 if (room.action?.stage === 'done') room.action = null; const er = cast(room, u, e, sp, { ...p, target: p.target ? String(p.target) : null }); return er || undefined;
             }
             case 'RESET_ACTION': if (!c.active || !c.res) return 'ยังไม่ได้เริ่มการต่อสู้'; c.res = { moved: 0, dash: 0, disengage: false, acted: false, death: false, left: 0 }; room.action = null; sys(room, `🔁 DM ให้ ${publicName(room, cur)} ลงมือได้อีกครั้ง`, 'gold'); return;
@@ -753,8 +799,13 @@ module.exports = function createBattle(S) {
                 if (blank) { n.cells = Array.from({ length: n.w * n.h }, (_, i) => { const x = i % n.w, y = Math.floor(i / n.w); return !x || !y || x === n.w - 1 || y === n.h - 1 ? '#' : '.'; }).join(''); n.spawn = { x: 2, y: n.h >> 1 }; n.name = str(p.name, 50) || 'แมพเปล่า'; n.fog = false; if (hasImg(p.bg)) { n.bg = p.bg; n.bgFit = cleanFit(p.bgFit); n.lines = p.lines !== false; n.cells = cleanCells(p.cells, n.w, n.h) || '.'.repeat(n.w * n.h); n.walls = cleanWalls(p.walls, n.w, n.h); n.fog = !!p.fog; if (p.cells || n.walls) n.spawn = startSpot(n); } }
                 room.scenes.push(n); if (!p.stay) go(room, n.id); if (p.populate && !blank) populate(room, n, spots); if (p.stay) return { id: n.id }; sys(room, `🗺️ ปาร์ตี้เดินทางมาถึง "${n.name}"`, 'gold'); fx(room, { k: 'scene', name: n.name }); return { id: n.id };
             }
-            case 'MAP_SWITCH': { const n = room.scenes.find(s => s.id === p.id); if (!n) return 'ไม่พบแมพ'; if (n.id === sc.id) return; go(room, n.id); room.asks = (room.asks || []).filter(a => a.stage !== 'done'); sys(room, `🗺️ ปาร์ตี้เดินทางมาถึง "${n.name}"`, 'gold'); fx(room, { k: 'scene', name: n.name }); return; }
-            case 'MAP_DELETE': if (room.scenes.length < 2) return 'ต้องเหลืออย่างน้อย 1 แมพ'; if (p.id === sc.id && c.active) return 'จบการต่อสู้ก่อนลบแมพนี้'; { const gone = room.scenes.find(s => s.id === p.id); if (gone) room.monsters = room.monsters.filter(m => !gone.tokens['m:' + m.id]); } room.scenes = room.scenes.filter(s => s.id !== p.id); if (p.id === sc.id) go(room, room.scenes[0].id); return;
+            case 'MAP_SWITCH': { const n = room.scenes.find(s => s.id === p.id); if (!n) return 'ไม่พบแมพ'; if (n.id === room.sceneId && !split(room)) return; go(room, n.id); room.asks = (room.asks || []).filter(a => a.stage !== 'done'); sys(room, `🗺️ ปาร์ตี้เดินทางมาถึง "${n.name}"`, 'gold'); fx(room, { k: 'scene', name: n.name }); return; }
+            // แยกปาร์ตี้: ส่งบางคนไปแมพอื่น คนที่เหลืออยู่ที่เดิม
+            case 'MAP_SEND': {
+                const n = byId(room, p.id); if (!n) return 'ไม่พบแมพ'; const keys = [...new Set(Array.isArray(p.keys) ? p.keys : [])].filter(k => ent(room, 'p:' + k)); if (!keys.length) return 'เลือกผู้เล่นก่อน'; const move = keys.filter(k => whereIs(room, k) !== n.id); if (!move.length) return 'อยู่ที่แมพนั้นแล้ว';
+                for (const k of move) moveTo(room, k, n, p.x !== undefined ? { x: +p.x || 0, y: +p.y || 0 } : null); room.asks = (room.asks || []).filter(a => !(move.includes(a.key) && a.stage === 'done')); sys(room, `🚶 ${move.map(k => ent(room, 'p:' + k).name).join(', ')} ไปที่ "${n.name}"`, 'gold'); fx(room, { k: 'scene', name: n.name, sc: n.id, who: move }); return;
+            }
+            case 'MAP_DELETE': if (room.scenes.length < 2) return 'ต้องเหลืออย่างน้อย 1 แมพ'; if (fightScene(room)?.id === p.id) return 'จบการต่อสู้ก่อนลบแมพนี้'; { const gone = room.scenes.find(s => s.id === p.id); if (gone) room.monsters = room.monsters.filter(m => !gone.tokens['m:' + m.id]); } room.scenes = room.scenes.filter(s => s.id !== p.id); touch(room); ensure(room); return;
             case 'MAP_PAINT': {
                 const lots = (Array.isArray(p.list) ? p.list.slice(0, 6) : [{ t: p.t, cells: p.cells }]).map(q => ({ t: q?.t, cells: cellList(sc, q?.cells) })).filter(q => q.cells.length); if (lots.some(q => !PAINT.has(q.t))) return 'พื้นแบบนี้ไม่มี'; if (!lots.length) return;
                 snap(sc); const a = sc.cells.split(''); for (const q of lots) for (const [x, y] of q.cells) a[y * sc.w + x] = q.t; sc.cells = a.join(''); touch(room); return;
@@ -777,7 +828,7 @@ module.exports = function createBattle(S) {
                 const list = (Array.isArray(p.list) ? p.list.slice(0, 4000) : []).filter(q => q && (q.side === 'r' || q.side === 'b') && [0, 1, 2, 3].includes(q.v) && q.x >= 0 && q.y >= 0 && q.x < sc.w && q.y < sc.h && Number.isInteger(q.x) && Number.isInteger(q.y)); if (!list.length) return;
                 snap(sc); sc.walls = sc.walls || '0'.repeat(sc.w * sc.h); for (const q of list) sc.walls = Grid.setEdge(sc, q.x, q.y, q.side, q.v); sc.walls = cleanWalls(sc.walls, sc.w, sc.h); touch(room); return;
             }
-            case 'MAP_COPY': { const s = room.scenes.find(q => q.id === p.id) || sc; if (room.scenes.length >= MAX_SCENES) return `เก็บแมพได้สูงสุด ${MAX_SCENES} แผ่น ลบอันเก่าก่อน`; const n = { ...JSON.parse(JSON.stringify(s)), id: uid('sc'), name: str(s.name + ' (สำเนา)', 50), tokens: {}, explored: '0'.repeat(s.w * s.h) }; room.scenes.push(n); return { id: n.id }; }
+            case 'MAP_COPY': { const s = room.scenes.find(q => q.id === p.id) || sc; if (room.scenes.length >= MAX_SCENES) return `เก็บแมพได้สูงสุด ${MAX_SCENES} แผ่น ลบอันเก่าก่อน`; const n = { ...JSON.parse(JSON.stringify(s)), id: uid('sc'), name: str(s.name + ' (สำเนา)', 50), tokens: {}, last: undefined, explored: '0'.repeat(s.w * s.h) }; room.scenes.push(n); return { id: n.id }; }
             case 'MAP_IMPORT': {
                 if (room.scenes.length >= MAX_SCENES) return `เก็บแมพได้สูงสุด ${MAX_SCENES} แผ่น ลบอันเก่าก่อน`; const d = p.data || {}, w = int(d.w, 4, MAX_W, 0), hh = int(d.h, 4, MAX_H, 0); if (!w || !hh || typeof d.cells !== 'string' || d.cells.length !== w * hh || [...d.cells].some(ch => !PAINT.has(ch))) return 'ไฟล์นี้ไม่ใช่แมพของเกมนี้';
                 const n = { id: uid('sc'), name: str(d.name, 50) || 'แมพที่นำเข้า', theme: Grid.THEMES[d.theme] ? d.theme : 'dungeon', w, h: hh, cells: d.cells, walls: cleanWalls(d.walls, w, hh), light: d.light === 'dark' ? 'dark' : 'bright', fog: d.fog !== false, bg: hasImg(d.bg) ? d.bg : null, bgFit: hasImg(d.bg) ? cleanFit(d.bgFit) : null, lines: d.lines !== false, explored: '0'.repeat(w * hh), tokens: {}, traps: [], props: [], spawn: { x: int(d.spawn?.x, 0, w - 1, 1), y: int(d.spawn?.y, 0, hh - 1, 1) } };
@@ -788,8 +839,8 @@ module.exports = function createBattle(S) {
             case 'MAP_SET': if (p.name !== undefined) sc.name = str(p.name, 50) || sc.name; if (p.light) sc.light = p.light === 'dark' ? 'dark' : 'bright'; if (p.fog !== undefined) sc.fog = !!p.fog; if (Grid.THEMES[p.theme]) sc.theme = p.theme; if (p.lines !== undefined) sc.lines = !!p.lines; if (p.bg !== undefined) { sc.bg = hasImg(p.bg) ? p.bg : null; sc.bgFit = null; } touch(room); return;
             case 'MAP_TRAP': { const x = int(p.x, 0, sc.w - 1, 0), y = int(p.y, 0, sc.h - 1, 0), ex = sc.traps.find(q => q.x === x && q.y === y); if (ex) { snap(sc); sc.traps = sc.traps.filter(q => q !== ex); return; } if (!Grid.walkable(sc, x, y)) return 'วางกับดักได้เฉพาะช่องที่เดินผ่านได้'; if (sc.traps.length >= 60) return 'กับดักเยอะเกินไป'; snap(sc); sc.traps.push({ x, y, dmg: validExpr(p.dmg) || '2d6', dc: int(p.dc, 1, 30, 13), found: false }); return; }
             case 'MAP_SPAWN': snap(sc); sc.spawn = { x: int(p.x, 0, sc.w - 1, 0), y: int(p.y, 0, sc.h - 1, 0) }; return;
-            case 'MAP_GATHER': for (const k of room.members) delete sc.tokens['p:' + k]; for (const k of room.members) place(room, sc, 'p:' + k, p.x !== undefined ? { x: +p.x, y: +p.y } : sc.spawn); return;
-            case 'SET_OPT': if (!['autoRules', 'autoMon', 'lockMove', 'casual'].includes(p.k)) return 'คำสั่งไม่ถูกต้อง'; if (p.k === 'casual' && !!p.v !== !!room.casual) { if (!p.v) snapAll(room); sys(room, p.v ? '🎲 DM เปลี่ยนเป็นโหมดสบาย ๆ เดินได้อิสระ' : '📐 DM เปลี่ยนเป็นโหมดจริงจัง เดินตามช่องและคิดระยะ', 'gold'); } room[p.k] = !!p.v; return;
+            case 'MAP_GATHER': if (sc.id !== room.sceneId || split(room)) { go(room, sc.id); sys(room, `🗺️ ปาร์ตี้มารวมกันที่ "${sc.name}"`, 'gold'); } for (const k of room.members) delete sc.tokens['p:' + k]; for (const k of room.members) place(room, sc, 'p:' + k, p.x !== undefined ? { x: +p.x, y: +p.y } : sc.spawn); return;
+            case 'SET_OPT': if (!['autoRules', 'autoMon', 'lockMove', 'casual', 'askUse'].includes(p.k)) return 'คำสั่งไม่ถูกต้อง'; if (p.k === 'casual' && !!p.v !== !!room.casual) { if (!p.v) snapAll(room); sys(room, p.v ? '🎲 DM เปลี่ยนเป็นโหมดสบาย ๆ เดินได้อิสระ' : '📐 DM เปลี่ยนเป็นโหมดจริงจัง เดินตามช่องและคิดระยะ', 'gold'); } room[p.k] = !!p.v; return;
             case 'REWARD_ALL': {
                 const dead = room.monsters.filter(m => m.down), who = room.members.filter(k => U(k)?.character); if (!dead.length) return 'ยังไม่มีศัตรูที่ถูกปราบ'; if (!who.length) return 'ไม่มีผู้เล่นรับรางวัล';
                 const gold = dead.reduce((a, m) => a + m.gold, 0), xp = dead.reduce((a, m) => a + m.xp, 0), ge = Math.floor(gold / who.length), xe = Math.floor(xp / who.length), lines = [`💰 ${gold} G · ⭐ ${xp} XP (คนละ ${ge} G, ${xe} XP)`]; let n = 0;
@@ -807,7 +858,15 @@ module.exports = function createBattle(S) {
         const room = (k) => Grid.DIRS.filter(([a, b]) => Grid.canStand(m, k % m.w + a, (k / m.w | 0) + b, 1) && Grid.step(m, k % m.w, k / m.w | 0, k % m.w + a, (k / m.w | 0) + b)).length, k = best.sort((a, b) => (room(b) >= 5) - (room(a) >= 5) || a % m.w - b % m.w || Math.abs((a / m.w | 0) - m.h / 2) - Math.abs((b / m.w | 0) - m.h / 2))[0] ?? 0;
         return { x: k % m.w, y: k / m.w | 0 };
     }
-    function go(room, id) { room.sceneId = id; room.action = null; if (room.combat.active) { combatEnd(room); room.combat = { active: false, round: 1, turn: 0, order: [] }; } touch(room); ensure(room); }
+    // พาทั้งปาร์ตี้ไปแมพเดียวกัน
+    function go(room, id) { if (fightScene(room)?.id !== id) { room.action = null; if (room.combat.active) { combatEnd(room); room.combat = calm(); } } room.sceneId = id; room.at = {}; if (focus.has(room)) focus.set(room, id); S.onGo?.(room); touch(room); ensure(room); }
+    // คำสั่งนี้เกิดที่แมพไหน: ผู้เล่น = แมพที่ตัวเองยืน · DM = แมพที่กำลังดู เว้นแต่เรื่องของการต่อสู้และคำขอที่ผูกกับแมพอื่น
+    const FIGHT_ACTS = new Set(['ATK_APPROVE', 'ATK_REJECT', 'ATK_CANCEL', 'ATK_HIT', 'ATK_DMG', 'MON_ATTACK', 'MON_AUTO', 'LEGEND', 'RESET_ACTION', 'CAST', 'DASH', 'DISENGAGE', 'DODGE', 'STAND', 'HIDE', 'READY', 'GRAPPLE', 'COMBAT_NEXT', 'COMBAT_PREV', 'COMBAT_END', 'END_TURN', 'SET_INIT']);
+    function focusFor(room, key, p, look) {
+        if (room.dm !== key) return whereIs(room, key); if (FIGHT_ACTS.has(p.type) && fightScene(room)) return fightScene(room).id;
+        if (p.type === 'RULE') { const a = (room.asks || []).find(x => x.id === p.id); if (a) return whereIs(room, a.key); } if (byId(room, p.scene)) return p.scene;
+        if (p.type === 'DM_DO' && p.target) { const s = homeOf(room, String(p.target)); if (s) return s.id; } return byId(room, look) ? look : room.sceneId;
+    }
     function levelUp(room, k) { const e = ent(room, 'p:' + k), p = e && spot(room, e); if (p) fx(room, { k: 'level', id: e.id, ...p }); }
     // เติมมอนสเตอร์ด้วยงบเดียวกับเกจความยาก: รวมทั้งแมพไม่เกิน "พอดี" แมพโล่งที่ทุกกลุ่มเข้ามาพร้อมกันจึงยังสู้ไหว แบ่งเป็นสามกลุ่มตามระยะทาง
     function populate(room, sc, spots) {
@@ -821,5 +880,5 @@ module.exports = function createBattle(S) {
     }
 
     const canStandAt = (room, e, x, y) => { const sc = scene(room); return Grid.canStand(sc, x, y, e.size, cellsOf(room, sc, others(room, sc, e))); };
-    return { MAX_SCENES, populate, hurt, heal, shove, d20, currentId, saveBonus, savingThrow, legend, spark, passive, hostile, gear, guardOf, endConc, dropStatus, note, make: makeScene, go, takeMonsterTurn: monsterTurn, vision, canStandAt, ACTS, handle, ensure, scene, view, touch, takeFx, filterFx, seenByParty, publicName, turnStart, turnEnd, combatEnd, inCombat, encounter, elsewhere, joiners, outOfFight, schedule, cleanSpell, place, put, putAt, levelUp, fx, ent, spot, addStatus };
+    return { thing, operate, giveItem: (ch, name) => addToInv(ch, { name, icon: 'swap-bag', type: 'misc' }, 1), on, whereIs, crew, split, occupied, homeOf, fightScene, fight, focusFor, moveTo, endFight, mainScene, MAX_SCENES, populate, hurt, heal, shove, d20, currentId, saveBonus, savingThrow, legend, spark, passive, hostile, gear, guardOf, endConc, dropStatus, note, make: makeScene, go, takeMonsterTurn: monsterTurn, vision, canStandAt, ACTS, handle, ensure, scene, view, touch, takeFx, filterFx, seenByParty, publicName, turnStart, turnEnd, combatEnd, inCombat, encounter, elsewhere, joiners, outOfFight, schedule, cleanSpell, place, put, putAt, levelUp, fx, ent, spot, addStatus };
 };

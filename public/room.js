@@ -4,7 +4,7 @@
 async function joinRoom(code, silent) {
   audio(); const r = await api('joinRoom', { code, lite: true });
   if (r.error) { if (!silent) toast(r.error, 'bad'); store.del('dnd.room'); currentRoomCode = null; if (silent) goHome(); return; }
-  currentRoomCode = r.code; store.set('dnd.room', r.code); show('scr-room'); if (UI.mode === 'studio' && UI.st?.scene) api('editScene', { id: UI.st.scene });
+  currentRoomCode = r.code; store.set('dnd.room', r.code); show('scr-room'); if (UI.mode === 'studio' && UI.st?.scene) api('editScene', { id: UI.st.scene }); else if (UI.mode === 'play' && UI.look) api('editScene', { id: UI.look });
 }
 async function startWatch() {       // หน้าต่างดูจอผู้เล่น (DM เท่านั้น อ่านอย่างเดียว)
   currentRoomCode = WATCH.code.toUpperCase(); show('scr-room'); const r = await api('watch', { ...WATCH, lite: true });
@@ -16,6 +16,7 @@ socket.on('room', v => {
   if (v.lib === 'same') Object.assign(v, LIBC); else LIBC = { spells: v.spells, bestiary: v.bestiary, tales: v.tales };
   if (v.code !== currentRoomCode) return; const first = !ROOM || ROOM.code !== v.code, was = ROOM; ROOM = v;
   if (first) { UI.tab = v.isDM && !v.watch ? 'tale' : 'log'; feedIds.clear(); $('#feed').innerHTML = ''; }
+  if (v.isDM && !v.watch && UI.mode === 'play') UI.look = v.map.id === v.map.liveId ? null : v.map.id;
   v.hasDice = (v.fx || []).some(f => f.dice); BattleMap.update();
   if (!first) notice(was, v);
   // ผลที่มาพร้อมการทอยเต๋า: รอเต๋าหยุดก่อนค่อยเผย
@@ -25,7 +26,7 @@ socket.on('room', v => {
 socket.on('rolled', e => { if (e && ROOM) showRoll(e); });
 socket.on('kicked', () => { toast('DM เชิญคุณออกจากห้อง', 'bad'); goHome(); });
 socket.on('roomClosed', () => { toast('DM ปิดห้องแล้ว', 'bad'); goHome(); });
-function resetRoomUi() { Object.assign(UI, { mode: 'play', tab: 'log', panel: null, sel: null, try: null, menu: false, tray: false, peek: null, shop: false, lib: null, st: null, rule: null }); BattleMap.edit = false; }
+function resetRoomUi() { Object.assign(UI, { mode: 'play', look: null, go: null, tab: 'log', panel: null, sel: null, try: null, menu: false, tray: false, peek: null, shop: false, lib: null, st: null, rule: null }); BattleMap.edit = false; }
 
 const isDM = () => !!ROOM?.isDM, myChar = () => ROOM?.party.find(p => p.key === myKey())?.char;
 const curOrder = () => { const c = ROOM.combat; return c.active ? c.order[c.turn] || null : null; };
@@ -47,7 +48,7 @@ function notice(a, b) {
 function draw(force) {
   if (!ROOM) return; const r = $('#scr-room'), dm = isDM();
   r.dataset.role = ROOM.watch === '*' ? 'table' : dm ? 'dm' : 'player'; r.dataset.mode = dm ? UI.mode : 'play'; r.classList.toggle('no-rail', !UI.rail); r.classList.toggle('peeking', dm && !!UI.peek && UI.mode === 'play');
-  document.documentElement.dataset.table = dm ? 'dm' : 'player'; if (!dm && myChar()) r.style.cssText = tintCss(myKey()); else r.style.cssText = '';
+  document.documentElement.dataset.table = dm ? UI.mode === 'play' ? 'dm' : 'edit' : 'player'; if (!dm && myChar()) r.style.cssText = tintCss(myKey()); else r.style.cssText = '';
   drawBar(force); drawStage(force); drawRail(force); drawBoard(force); drawShop(force); drawTray(force); drawPeek(); renderFeed();
   if (dm && UI.mode === 'studio') drawStudio(force); if (dm && UI.mode === 'library') drawLibrary(force);
 }
@@ -55,7 +56,7 @@ function drawBar(force) {
   const c = ROOM.combat, dm = isDM(), cur = curToken(), w = ROOM.watch;
   if (!$('#btn-menu').firstChild) { $('#btn-menu').innerHTML = ui('menu'); $('#form-chat button').innerHTML = ui('send'); }
   $('#room-name').textContent = w ? (w === '*' ? 'จอรวมของโต๊ะ' : `จอของ ${myChar()?.name || ''}`) : ROOM.name; $('#map-name').textContent = ROOM.map.name + (ROOM.map.light === 'dark' ? ' (มืด)' : '');
-  paint($('#mode-tabs'), dm ? [['play', 'swords', 'เล่น'], ['studio', 'map', 'สร้างแมพ'], ['library', 'book-open', 'คลังของ DM']].map(([k, i, t]) => `<button class="${UI.mode === k ? 'active' : ''}" data-do="mode:${k}">${ui(i)}<span>${t}</span>${k === 'library' && ROOM.wishes?.length ? `<i class="dot">${ROOM.wishes.length}</i>` : ''}</button>`).join('') : '');
+  paint($('#mode-tabs'), dm ? [['play', 'swords', 'คุมเกม', 'ผู้เล่นเห็นสิ่งที่ทำตรงนี้'], ['studio', 'pencil', 'แก้แมพ', 'วาด ตกแต่ง และเตรียมแมพ'], ['library', 'book-open', 'คลัง', 'ตัวละคร ท่า และของที่เก็บไว้ใช้']].map(([k, i, t, d]) => `<button class="${UI.mode === k ? 'active' : ''}" data-do="mode:${k}" title="${d}" aria-pressed="${UI.mode === k}">${ui(i)}<span>${t}</span>${k === 'library' && ROOM.wishes?.length ? `<i class="dot">${ROOM.wishes.length}</i>` : ''}</button>`).join('') : '');
   paint($('#turn-order'), c.active && UI.mode === 'play' ? `<span class="round">รอบ ${c.round}</span>` + c.order.map((o, i) => { const id = (o.type === 'player' ? 'p:' : 'm:') + o.id, x = byId(id), on = i === c.turn; return `<button class="turn ${on ? 'on' : ''} ${o.down ? 'down' : ''}" data-do="focus:${h(id)}" title="${h(o.name)} ลำดับ ${o.init}">${x ? (o.type === 'player' ? face(x) : mface(x)) : ''}${on ? `<b>${h(o.name)}</b>` : ''}</button>`; }).join('') : '');
   const s = $('#btn-shop'), hg = dm ? (ROOM.haggles || []).filter(x => x.stage === 'pending').length : 0; s.classList.toggle('hidden', !!w || (dm ? !hg : !ROOM.shopOpen)); s.innerHTML = ui('store') + `<span>${dm ? `ขอต่อราคา ${hg}` : 'เข้าร้าน'}</span>`; s.dataset.do = 'shop';
   const pk = $('#btn-peek'); pk.classList.toggle('hidden', !dm || UI.mode !== 'play'); pk.classList.toggle('active', !!UI.peek); pk.innerHTML = ui('eye') + '<span>จอผู้เล่น</span>'; pk.dataset.do = 'peek';
@@ -70,7 +71,7 @@ function shareLink(title, u, note) { openModal(`<h2>${title}</h2><div class="sha
 document.addEventListener('click', e => { if (UI.menu && !e.target.closest('#menu,#btn-menu')) { UI.menu = false; draw(); } });
 $('#btn-menu').onclick = () => { UI.menu = !UI.menu; draw(); };
 Object.assign(DO, {
-  mode(k) { if (UI.mode === k) return; UI.mode = k; UI.panel = null; UI.peek = null; BattleMap.clearMulti(); BattleMap.edit = k === 'studio'; if (k === 'studio') openStudio(); else api('editScene', { id: null }); draw(); requestAnimationFrame(() => BattleMap.fit()); if (k !== 'studio') setTimeout(() => BattleMap.center(), 60); },
+  mode(k, id) { if (UI.mode === k) return; if (k === 'studio') UI.st = { ...(UI.st || {}), scene: typeof id === 'string' ? id : ROOM.map.id }; UI.mode = k; BattleMap.touch = null; UI.panel = null; UI.peek = null; BattleMap.clearMulti(); BattleMap.edit = k === 'studio'; if (k === 'studio') openStudio(); else api('editScene', { id: UI.look || null }); draw(); requestAnimationFrame(() => BattleMap.fit()); if (k !== 'studio') setTimeout(() => BattleMap.center(), 60); },
   focus(id) { BattleMap.center(id); if (isDM()) { UI.sel = id; UI.tab = 'table'; UI.rail = true; BattleMap.pick(id); draw(); } else if (id[0] === 'p') DO.hero(id.slice(2)); },
   hero(k) { const p = ROOM.party.find(x => x.key === k); if (p) openModal(heroBoard(p.char, { key: k, full: true })); },
   copycode() { navigator.clipboard?.writeText(ROOM.code).then(() => toast('คัดลอกรหัสแล้ว ส่งให้เพื่อนได้เลย', 'good'), () => toast('รหัสห้องคือ ' + ROOM.code)); },
@@ -109,19 +110,62 @@ function drawPeek() {
 }
 new ResizeObserver(() => { const b = $('.peek-box'); if (b) b.style.setProperty('--k', b.clientWidth / 1200); }).observe($('#peek'));
 
+const sceneOf = (id) => (ROOM.map.scenes || []).find(s => s.id === id), whoOn = (id) => (sceneOf(id)?.who || []).map(k => ROOM.party.find(p => p.key === k)).filter(Boolean), whoNames = (id) => whoOn(id).length > 1 && whoOn(id).length === ROOM.party.length ? 'ทุกคน' : whoOn(id).map(p => p.char.name).join(', ');
+const fightId = () => ROOM.fightAt?.id || (ROOM.combat.active ? ROOM.map.id : null);
+// DM: แต่ละกลุ่มอยู่แมพไหน กดเพื่อไปดูและคุมตรงนั้น
+function areaBox() {
+  const M = ROOM.map, l = M.scenes.filter(s => s.id === M.id || whoOn(s.id).length); if (!ROOM.party.length) return '';
+  return `<div class="areas" role="group" aria-label="ใครอยู่แมพไหน">${l.map(s => { const w = whoOn(s.id), q = (ROOM.asks || []).filter(a => a.stage === 'ask' && w.some(p => p.key === a.key)).length; return `<button class="area ${s.id === M.id ? 'on' : ''}" data-do="goview:${h(s.id)}" aria-pressed="${s.id === M.id}" title="${s.id === M.id ? 'กำลังดูแมพนี้' : 'ไปดูแมพนี้'}"><span class="area-f">${w.map(face).join('') || ui('eye')}</span><span><b>${h(s.name)}</b><small>${fightId() === s.id ? 'กำลังสู้กัน' : s.id === M.id ? 'กำลังดู' : 'กดไปดู'}${w.length ? '' : ', ยังไม่มีใครอยู่'}</small></span>${q && s.id !== M.id ? `<i class="dot">${q}</i>` : ''}</button>`; }).join('')}<button class="area-go" data-do="panel:maps">${ui('users')}ย้ายแมพ${ROOM.party.length > 1 ? 'หรือแยกกลุ่ม' : ''}</button></div>`;
+}
+DO.goview = (id) => { UI.look = id === ROOM.map.liveId ? null : id; UI.panel = null; BattleMap.touch = null; api('editScene', { id: UI.look }); if (UI.mode !== 'play') DO.mode('play'); draw(true); };
+DO.sendone = (k) => { UI.go = [k]; UI.panel = 'maps'; draw(true); };
+// ---- DM กำลังเล่า: ขึ้นทุกจอ และส่งเสียงจากไมค์ไปหาผู้เล่นได้ถ้าไม่ได้นั่งโต๊ะเดียวกัน
+let REC = null, VOICE = null;
+function drawTell() {
+  const el = $('#tell'), t = ROOM.tell, dm = isDM(); if (!t) VOICE = null; el.classList.toggle('hidden', !t || (dm && UI.mode !== 'play')); if (!t) return;
+  paint(el, `<span class="tell-i ${REC ? 'rec' : ''}">${ui('mic')}</span><div><b>${dm ? 'คุณกำลังเล่า' : 'DM กำลังเล่า'}</b>${t.text ? `<p>${t.name ? `${h(t.name)}: ` : ''}${h(t.text)}</p>` : ''}</div>${dm ? `<button class="btn ${REC ? 'active' : ''}" data-do="voice" title="ใช้เมื่อผู้เล่นไม่ได้อยู่ห้องเดียวกันและไม่ได้คุยผ่านโปรแกรมอื่น">${REC ? 'หยุดแล้วส่งเสียง' : 'อัดเสียงส่งให้ผู้เล่น'}</button><button class="btn btn-main" data-do="tellend">เล่าจบแล้ว</button>` : VOICE ? `<button class="btn" data-do="hear">${ui('volume-2')}ฟังเสียง DM</button>` : ''}`);
+}
+Object.assign(DO, {
+  tellend() { if (REC) { REC._drop = true; REC.stop(); } act('TELL', { on: false }); },
+  hear() { if (VOICE) new Audio(VOICE).play().catch(() => toast('เบราว์เซอร์นี้เล่นเสียงไม่ได้', 'bad')); },
+  async voice() {
+    if (REC) return REC.stop(); if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('หน้านี้เปิดไมค์ไม่ได้ ใช้ได้เมื่อเปิดเกมผ่านลิงก์ https หรือบนเครื่องที่รันเกมเอง', 'bad');
+    let mic; try { mic = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return toast('เปิดไมค์ไม่ได้ อนุญาตให้หน้านี้ใช้ไมโครโฟนก่อน', 'bad'); }
+    const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported(t)), r = new MediaRecorder(mic, { mimeType: type, audioBitsPerSecond: 24000 }), parts = []; let end = 0;
+    r.ondataavailable = e => parts.push(e.data); r.onstop = async () => { clearTimeout(end); mic.getTracks().forEach(t => t.stop()); REC = null; if (ROOM) draw(true); if (r._drop) return; const a = await api('voice', { data: await new Blob(parts).arrayBuffer(), type }); a.error ? toast(a.error, 'bad') : toast(a.n ? `ส่งเสียงถึงผู้เล่น ${a.n} จอแล้ว` : 'ยังไม่มีผู้เล่นอยู่ในห้อง', a.n ? 'good' : 'bad'); };
+    REC = r; r.start(); end = setTimeout(() => REC === r && r.stop(), 120000); draw(true);
+  },
+});
+socket.on('voice', ({ data, type }) => { VOICE = URL.createObjectURL(new Blob([data], { type })); draw(true); if (prefs.sound) new Audio(VOICE).play().catch(() => toast('DM ส่งเสียงมา กด "ฟังเสียง DM" เพื่อเปิด', 'gold')); else toast('DM ส่งเสียงมา กด "ฟังเสียง DM" เพื่อเปิด', 'gold'); });
+
 function drawStage(force) {
-  const dm = isDM(), ev = ROOM.event;
-  paint($('#party-chips'), dm ? `<div class="play-mode" role="group" aria-label="โหมดการเล่น"><button class="${ROOM.casual ? 'on' : ''}" data-do="casual:1" aria-pressed="${!!ROOM.casual}"><b>สบาย ๆ</b><small>เดินอิสระ</small></button><button class="${ROOM.casual ? '' : 'on'}" data-do="casual:0" aria-pressed="${!ROOM.casual}"><b>จริงจัง</b><small>เดินตามช่อง</small></button></div>` : ROOM.party.map(p => `<button class="chip ${p.char.hp <= 0 ? 'down' : ''} ${p.online ? '' : 'off'}" data-do="focus:p:${h(p.key)}" style="${tintCss(p.key)}">${face(p)}<span><b>${h(p.char.name)}</b>${bar('hp', p.char.hp, p.char.maxHp)}</span></button>`).join(''));
+  const dm = isDM(), ev = ROOM.event; drawTell();
+  paint($('#party-chips'), dm ? `<div class="play-mode" role="group" aria-label="โหมดการเล่น"><button class="${ROOM.casual ? 'on' : ''}" data-do="casual:1" aria-pressed="${!!ROOM.casual}"><b>สบาย ๆ</b><small>เดินอิสระ</small></button><button class="${ROOM.casual ? '' : 'on'}" data-do="casual:0" aria-pressed="${!ROOM.casual}"><b>จริงจัง</b><small>เดินตามช่อง</small></button></div>${UI.mode === 'play' ? areaBox() : ''}` : ROOM.party.map(p => `<button class="chip ${p.here === false ? 'far' : ''} ${p.char.hp <= 0 ? 'down' : ''} ${p.online ? '' : 'off'}" data-do="focus:p:${h(p.key)}" style="${tintCss(p.key)}">${face(p)}<span><b>${h(p.char.name)}</b>${p.here === false && p.place ? `<small>อยู่ที่ ${h(p.place)}</small>` : bar('hp', p.char.hp, p.char.maxHp)}</span></button>`).join(''));
   const eb = $('#event-banner'); evk = ev && ev.name + ev.desc + ev.img; eb.classList.toggle('hidden', !ev || UI.mode !== 'play' || UI.evSeen === evk); if (ev) paint(eb, `${ev.img ? `<img src="${img(ev.img)}" alt="" data-do="bigimg:${h(ev.img)}">` : ''}<div><b>${h(ev.name)}</b>${ev.desc ? `<p>${h(ev.desc)}</p>` : ''}${ev.after?.length ? `<h4>หลังจากนั้น</h4><ul>${ev.after.map(t => `<li>${h(t)}</li>`).join('')}</ul>` : ''}</div>${dm ? '<button class="btn" data-act="CLEAR_EVENT">เก็บประกาศ</button>' : `<button class="btn-ic" data-do="evseen" aria-label="ปิดประกาศ">${ui('x')}</button>`}`);
   paint($('#map-zoom'), [['in', 'zoom-in', 'ซูมเข้า'], ['out', 'zoom-out', 'ซูมออก'], ['fit', 'maximize', 'ดูทั้งแมพ'], ['me', 'locate', 'กลับไปที่ตัวละคร']].map(([k, i, t]) => `<button class="btn-ic" data-do="zoom:${k}" title="${t}" aria-label="${t}">${ui(i)}</button>`).join('') + (UI.mode === 'play' && !ROOM.watch ? `<button class="btn-ic ${BattleMap.mode?.k === 'ruler' ? 'active' : ''}" data-do="ruler" title="วัดระยะ" aria-label="วัดระยะ">${ui('ruler')}</button>${dm ? `<button class="btn-ic ${BattleMap.picking ? 'active' : ''}" data-do="many" title="เลือกหลายตัว (กด Shift ค้างก็ได้)" aria-label="เลือกหลายตัว">${ui('box-select')}</button>` : ''}` : ''), force);
   drawTip(force);
 }
 DO.bigimg = (id) => openModal(`<img class="big-img" src="${img(id)}" alt="">`); DO.ruler = () => BattleMap.setMode(BattleMap.mode?.k === 'ruler' ? null : { k: 'ruler' });
+// สิ่งที่ผู้เล่นกดบนแมพ: เลือกว่าจะทำอะไรแล้วส่งไปขอ DM
+const USE = { prop: [['สำรวจ', n => `สำรวจ${n}`], ['ใช้', n => `ใช้${n}`], ['หยิบ', n => `หยิบ${n}`]], door: [['ขอเปิด', () => 'เปิดประตู'], ['แอบฟัง', () => 'แอบฟังหลังประตู']], open: [['ขอปิด', () => 'ปิดประตู']], locked: [['ลองพัง', () => 'พังประตูที่ล็อกอยู่'], ['สะเดาะกุญแจ', () => 'สะเดาะกุญแจประตู'], ['แอบฟัง', () => 'แอบฟังหลังประตู']], chest: [['ขอเปิด', () => 'เปิดหีบ'], ['ตรวจหากับดัก', () => 'ตรวจหากับดักที่หีบ']] };
+const useKey = (u) => u.prop ? 'p' + u.prop : [u.x, u.y, u.side || ''].join(), useOf = (k) => { if (k[0] === 'p') return { prop: k.slice(1) }; const [x, y, side] = k.split(','); return { x: +x, y: +y, ...(side ? { side } : {}) }; };
+function touchTip(t) {
+  if (isDM()) { const p = (ROOM.map.props || []).find(q => q.id === t.u.prop); return !p ? '' : `<div class="tip-t"><b>${h(p.tx || 'ของบนแมพ')}</b>${p.note ? `<small>โน้ตลับ: ${h(p.note)}</small>` : ''}</div><button class="tip-b ${p.hide ? 'on' : ''}" data-act="MAP_PROP" data-p="${P({ ...SC(), id: p.id, hide: !p.hide })}">${ui(p.hide ? 'eye-off' : 'eye')}${p.hide ? 'ซ่อนอยู่' : 'ซ่อน'}</button><button class="tip-b ${p.can ? 'on' : ''}" data-act="MAP_PROP" data-p="${P({ ...SC(), id: p.id, use: !p.can })}" title="ผู้เล่นเห็นเครื่องหมายมือและกดขอทำอะไรกับของชิ้นนี้ได้">${ui('hand')}${p.can ? 'กดขอได้' : 'กดไม่ได้'}</button><button class="tip-b" data-do="editprop:${h(p.id)}">${ui('pencil')}แก้</button><button class="tip-b" data-act="MAP_PROP_DEL" data-p="${P({ ...SC(), id: p.id })}">${ui('trash')}เอาออก</button>`; }
+  return `<div class="tip-t"><b>${h(t.n)}</b>${ROOM.watch ? '' : '<small>เลือกแล้วส่งไปขอ DM</small>'}</div>${ROOM.watch ? '' : `<div class="tip-v">${USE[t.k].map(([n], i) => `<button class="btn ${i ? '' : 'btn-me'}" data-do="useverb:${i}">${n}</button>`).join('')}<button class="btn" data-do="useown">พิมพ์เอง</button>${BattleMap.canGo(t.u) ? '<button class="btn btn-quiet" data-do="usewalk">เดินไป</button>' : ''}</div>`}`;
+}
+Object.assign(DO, {
+  useat(k) { BattleMap.touch = useOf(k); UI.try = null; draw(true); }, usewalk() { BattleMap.goTo(BattleMap.touch); BattleMap.touch = null; draw(true); },
+  async useverb(i) { const t = BattleMap.thing(); if (!t) return; if (await act('TRY', { use: t.u, text: USE[t.k][+i][1](t.n) })) { BattleMap.touch = null; UI.try = null; UI.seenAsk = null; draw(true); } },
+  useown() { const t = BattleMap.thing(); if (!t) return; BattleMap.touch = null; openTry({ use: t.u, useName: t.n }); },
+  editprop(id) { DO.mode('studio', ROOM.map.id); setTimeout(() => { BattleMap.prop = id; draw(true); }, 120); },
+});
+BattleMap.hooks.touch = (u) => { if (u && isDM()) UI.sel = null; draw(); };
 // กล่องเล็กข้างตัวที่คลิก: ของที่ใช้บ่อยอยู่ตรงนี้ ไม่ต้องไปหาในแผงข้าง
 function drawTip(force) {
-  const el = $('#map-tip'), dm = isDM(), many = dm ? BattleMap.multi : [], id = !BattleMap.mode && !(dm && UI.mode === 'library') && BattleMap.selected, x = byId(id); pick = dm && BattleMap.picking; el.classList.toggle('hidden', !x && !many.length && !pick); el.dataset.id = many.length || pick ? '' : id || ''; if (!many.length && !pick) el.classList.remove('dock');
+  const el = $('#map-tip'), dm = isDM(), many = dm ? BattleMap.multi : [], id = !BattleMap.mode && !(dm && UI.mode === 'library') && BattleMap.selected, x = byId(id), pick = dm && BattleMap.picking, tc = !many.length && !pick && !BattleMap.mode && (!dm || UI.mode === 'play') && BattleMap.touch ? BattleMap.thing() : null; el.classList.toggle('hidden', !x && !many.length && !pick && !tc); el.dataset.id = many.length || pick ? '' : tc ? '@' : id || ''; if (!many.length && !pick) el.classList.remove('dock');
   if (pick && !many.length) { el.classList.add('dock'); el.style.transform = ''; return paint(el, `<span>ลากคลุมหลายตัว หรือคลิกทีละตัว</span><button class="btn-ic" data-do="manyend" aria-label="เลิกเลือก">${ui('x')}</button>`, force); }
   if (many.length) { el.classList.add('dock'); el.style.transform = ''; return paint(el, `<b>เลือกอยู่ ${many.length} ตัว</b><span>ลากตัวไหนก็ไปด้วยกันหมด</span><button class="btn" data-do="manyhide">${ui('eye-off')}ซ่อนหรือเปิดตัว</button><button class="btn" data-do="manyout">${ui('trash')}เอาออก</button><button class="btn-ic" data-do="manyend" aria-label="เลิกเลือก">${ui('x')}</button>`, force); }
+  if (tc) return paint(el, touchTip(tc), force);
   if (!x) return; const foe = id[0] === 'm', c = foe ? x : x.char, own = id === 'p:' + myKey(), tk = ROOM.map.tokens[id];
   if (dm) return paint(el, `<div class="tip-hp"><b>${h(c.name)}</b>${bar('hp', c.hp, c.maxHp)}<div class="tip-n">${[-5, -1, 1, 5].map(n => `<button data-do="tiphp:${n}" aria-label="${n < 0 ? 'ลด' : 'เพิ่ม'} HP ${Math.abs(n)}">${n > 0 ? '+' : '−'}${Math.abs(n)}</button>`).join('')}</div></div><button class="tip-b" data-do="look:${h(id)}">${ui('image-up')}เปลี่ยนรูป</button>${foe ? `<button class="tip-b ${tk?.hidden ? 'on' : ''}" data-act="TOKEN_HIDE" data-p="${P({ ...SC(), id })}">${ui(tk?.hidden ? 'eye-off' : 'eye')}${tk?.hidden ? 'ซ่อนอยู่' : 'ซ่อน'}</button><button class="tip-b" data-act="MONSTER_REMOVE" data-ask="เอา ${h(c.name)} ออกจากโต๊ะ?" data-p="${P({ id: x.id })}">${ui('trash')}เอาออก</button>` : `<button class="tip-b" data-do="hero:${h(x.key)}">${ui('user')}ดูตัวละคร</button>`}`, force);
   if (own && !ROOM.watch) return paint(el, `<b>${h(c.name)}</b><button class="tip-b" data-do="look:${h(id)}">${ui('image-up')}เปลี่ยนรูป</button>`, force);
@@ -129,7 +173,7 @@ function drawTip(force) {
 }
 // กล่องตามตัวละครไปบนแมพ ไม่บังตัวและไม่หลุดจอ
 BattleMap.hooks.frame = () => {
-  const el = $('#map-tip'), id = el.dataset.id; if (!id || el.classList.contains('hidden')) return; const p = BattleMap.tokenPos(id), out = !p || BattleMap.dragging || p.x < -20 || p.y < -20 || p.x > p.w + 20 || p.y > p.h + 20; el.style.visibility = out ? 'hidden' : ''; if (out) return;
+  const el = $('#map-tip'), id = el.dataset.id; if (!id || el.classList.contains('hidden')) return; const p = id === '@' ? BattleMap.touchPos() : BattleMap.tokenPos(id), out = !p || BattleMap.dragging || p.x < -20 || p.y < -20 || p.x > p.w + 20 || p.y > p.h + 20; el.style.visibility = out ? 'hidden' : ''; if (out) return;
   const w = el.offsetWidth, hh = el.offsetHeight, x = Math.max(8, Math.min(p.w - w - 8, p.x - w / 2)), below = p.y + p.r + 8, y = below + hh > p.h - 8 ? Math.max(8, p.y - p.r * 3.2 - hh) : below, t = `translate(${Math.round(x)}px,${Math.round(y)}px)`; if (el.style.transform !== t) el.style.transform = t;
 };
 BattleMap.hooks.multi = () => draw();
@@ -189,7 +233,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.icon-pick
 // ---------- DM: ทุกคนที่อยู่บนโต๊ะ กดเปิดแล้วจัดการได้ในที่เดียว
 function tableTab() {
   const foes = ROOM.monsters.filter(m => !m.away), open = UI.sel, row = (id, f, name, c, note) => `<li class="who ${open === id ? 'open' : ''} ${c.down || c.hp <= 0 ? 'down' : ''}"><button class="who-top" data-do="sel:${h(id)}">${f}<span><b>${h(name)}</b>${bar('hp', c.hp, c.maxHp)}</span><em>AC ${c.ac}</em></button>${note || ''}${open === id ? (id[0] === 'p' ? inspectHero(byId(id)) : inspectFoe(byId(id))) : ''}</li>`;
-  return `<h3>ผู้เล่น ${ROOM.party.length} คน</h3><ul class="whos">${ROOM.party.map(p => row('p:' + p.key, face(p), p.char.name + (p.online ? '' : ' (ไม่อยู่)'), p.char)).join('') || `<li class="empty">ยังไม่มีผู้เล่น ส่งรหัส <b class="code">${h(ROOM.code)}</b> ให้เพื่อน<br><button class="btn" data-do="invite">คัดลอกลิงก์ชวน</button></li>`}</ul>
+  return `<h3>ผู้เล่น ${ROOM.party.length} คน</h3><ul class="whos">${ROOM.party.map(p => row('p:' + p.key, face(p), p.char.name + (p.online ? '' : ' (ไม่อยู่)'), p.char, ROOM.split ? `<small class="where">อยู่ที่ ${h(p.place || '')}</small>` : '')).join('') || `<li class="empty">ยังไม่มีผู้เล่น ส่งรหัส <b class="code">${h(ROOM.code)}</b> ให้เพื่อน<br><button class="btn" data-do="invite">คัดลอกลิงก์ชวน</button></li>`}</ul>
     <h3>มอนสเตอร์และ NPC ${foes.filter(m => !m.down).length} ตัว</h3><ul class="whos">${foes.map(m => row('m:' + m.id, mface(m), m.name, m)).join('') || '<li class="empty">กด "วางตัวละคร" ใต้แมพเพื่อเพิ่ม</li>'}</ul>
     ${foes.some(m => m.down) ? '<button class="btn w100" data-act="REWARD_ALL">แจกรางวัลจากตัวที่ล้มทั้งหมด</button>' : ''}${ROOM.party.length ? lootBox() : ''}`;
 }
@@ -198,7 +242,7 @@ const condRow = (list) => `<div class="row wrap gap4">${tags(list, true)}<select
 function inspectHero(p) {
   const c = p.char, ed = UI.edit === 'p:' + p.key;
   return `<div class="inspect">${hpRow()}${bar('sp', c.sp, c.maxSp)}${condRow(c.statuses)}
-    <div class="row wrap gap8"><button class="btn ${c.insp ? 'active' : ''}" data-act="PLAYER" data-p="${P({ key: p.key, insp: !c.insp })}" title="รางวัลสำหรับการเล่นบทบาทดี ๆ ใช้ทอยแบบได้เปรียบได้หนึ่งครั้ง">${ui('sparkles')}${c.insp ? 'มีแรงบันดาลใจแล้ว' : 'ให้แรงบันดาลใจ'}</button><button class="btn" data-do="hero:${h(p.key)}">ดูกระดานเต็ม</button><button class="btn" data-do="peekof:${h(p.key)}">ดูจอคนนี้</button><button class="btn" data-do="look:p:${h(p.key)}">เปลี่ยนรูป</button><button class="btn ${ed ? 'active' : ''}" data-do="edit:p:${h(p.key)}">ให้ของและปรับค่า</button></div>
+    <div class="row wrap gap8"><button class="btn ${c.insp ? 'active' : ''}" data-act="PLAYER" data-p="${P({ key: p.key, insp: !c.insp })}" title="รางวัลสำหรับการเล่นบทบาทดี ๆ ใช้ทอยแบบได้เปรียบได้หนึ่งครั้ง">${ui('sparkles')}${c.insp ? 'มีแรงบันดาลใจแล้ว' : 'ให้แรงบันดาลใจ'}</button><button class="btn" data-do="hero:${h(p.key)}">ดูกระดานเต็ม</button><button class="btn" data-do="peekof:${h(p.key)}">ดูจอคนนี้</button>${p.here === false && p.at ? `<button class="btn" data-do="goview:${h(p.at)}">ไปดูแมพที่อยู่</button>` : ''}${ROOM.map.scenes.length > 1 ? `<button class="btn" data-do="sendone:${h(p.key)}">ส่งไปแมพอื่น</button>` : ''}<button class="btn" data-do="look:p:${h(p.key)}">เปลี่ยนรูป</button><button class="btn ${ed ? 'active' : ''}" data-do="edit:p:${h(p.key)}">ให้ของและปรับค่า</button></div>
     ${ed ? `<div class="stack">${field('เงินและประสบการณ์', `<div class="row gap8">${inp('give.n', { type: 'number', cls: 'num', label: 'จำนวน' })}<button class="btn" data-do="give:gold">ให้เงิน</button><button class="btn" data-do="give:xp">ให้ XP</button><button class="btn" data-do="give:sp">ให้ SP</button></div>`)}
       ${field('ให้ของ', `<div class="row gap8">${pick1('give.item', [['', 'เลือกจากคลัง']].concat(ROOM.shop.map(i => [i.id, i.name])), { label: 'ของในคลัง' })}<button class="btn" data-do="give:item">ให้</button></div><div class="row gap8">${inp('give.name', { ph: 'หรือพิมพ์ชื่อของเอง', max: 60 })}<button class="btn" data-do="give:own">ให้</button></div>`)}
       ${field('ให้การ์ดท่า', `<div class="row gap8">${pick1('give.card', [['', 'เลือกท่า']].concat(ROOM.spells.map(s => [s.id, s.n])), { label: 'ท่าในคลัง' })}<button class="btn" data-do="give:card">ให้</button></div>`)}
@@ -237,17 +281,17 @@ BattleMap.hooks.select = (id) => { if (isDM()) { UI.sel = id; UI.edit = null; if
 const flip = (k, on, title, desc, data) => `<li><div><b>${title}</b><small>${desc}</small></div><button class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" aria-label="${h(title)}" data-act="${k}" data-p="${P(data)}"></button></li>`;
 function sceneTab() {
   const M = ROOM.map, o = (k, t, d) => flip('SET_OPT', !!ROOM[k], t, d, { k, v: !ROOM[k] });
-  return `<h3>แผนที่ของห้องนี้</h3><ul class="rows scenes">${M.scenes.map(s => `<li class="${s.id === M.liveId ? 'on' : ''}">${ic(THEME_IC[s.theme])}<div><b>${h(s.name)}</b><small>${s.id === M.liveId ? 'ปาร์ตี้อยู่ที่นี่' : `${s.w} × ${s.h} ช่อง${s.foes ? `, มีมอนสเตอร์ ${s.foes}` : ''}`}</small></div>${s.id === M.liveId ? '' : `<button class="btn" data-do="goto:${h(s.id)}">พาไป</button>`}<button class="btn-ic" data-do="editmap:${h(s.id)}" title="แก้แมพนี้" aria-label="แก้แมพ ${h(s.name)}">${ui('pencil')}</button></li>`).join('')}</ul>
-    <button class="btn w100" data-do="mode:studio">เปิดห้องสร้างแมพ</button>
-    <h3>แมพที่เล่นอยู่</h3><ul class="switches">${flip('MAP_SET', M.light === 'dark', 'มืด', 'ผู้เล่นเห็นแค่รอบตัวและใกล้กองไฟ', { light: M.light === 'dark' ? 'bright' : 'dark' })}${flip('MAP_SET', M.fog, 'หมอก', 'ที่ยังไม่ได้ไปจะมองไม่เห็น', { fog: !M.fog })}${flip('MAP_SET', M.lines, 'เส้นตาราง', 'วาดเส้นแบ่งช่องทับบนแมพ', { lines: !M.lines })}${flip('SET_OPT', !ROOM.lockMove, 'ผู้เล่นเดินเองได้', 'ปิดไว้ตอนอยากเล่าเรื่องก่อน', { k: 'lockMove', v: !ROOM.lockMove })}</ul>
-    ${M.bg ? '<button class="btn w100" data-do="refit">จัดตารางให้ตรงกับรูปแมพ</button>' : ''}<button class="btn w100" data-do="gather">ย้ายทั้งปาร์ตี้ไปจุดที่คลิก</button>
+  return `<h3>แผนที่ของห้องนี้</h3><ul class="rows scenes">${M.scenes.map(s => `<li class="${s.id === M.id ? 'on' : ''}">${ic(THEME_IC[s.theme])}<div><b>${h(s.name)}</b><small>${whoOn(s.id).length ? `${h(whoNames(s.id))} อยู่ที่นี่` : `${s.w} × ${s.h} ช่อง${s.foes ? `, มีมอนสเตอร์ ${s.foes}` : ''}`}</small></div>${s.id === M.id ? '' : `<button class="btn" data-do="goview:${h(s.id)}">ไปดู</button>`}<button class="btn-ic" data-do="editmap:${h(s.id)}" title="แก้แมพนี้" aria-label="แก้แมพ ${h(s.name)}">${ui('pencil')}</button></li>`).join('')}</ul>
+    <button class="btn w100" data-do="panel:maps">${ui('users')}ย้ายแมพ${ROOM.party.length > 1 ? 'หรือแยกกลุ่ม' : ''}</button><button class="btn w100" data-do="mode:studio">${ui('pencil')}ไปโซนแก้แมพ</button>
+    <h3>แมพที่กำลังดู</h3><ul class="switches">${flip('MAP_SET', M.light === 'dark', 'มืด', 'ผู้เล่นเห็นแค่รอบตัวและใกล้กองไฟ', { light: M.light === 'dark' ? 'bright' : 'dark' })}${flip('MAP_SET', M.fog, 'หมอก', 'ที่ยังไม่ได้ไปจะมองไม่เห็น', { fog: !M.fog })}${flip('MAP_SET', M.lines, 'เส้นตาราง', 'วาดเส้นแบ่งช่องทับบนแมพ', { lines: !M.lines })}${flip('SET_OPT', !ROOM.lockMove, 'ผู้เล่นเดินเองได้', 'ปิดไว้ตอนอยากเล่าเรื่องก่อน', { k: 'lockMove', v: !ROOM.lockMove })}${flip('SET_OPT', !ROOM.askUse, 'เปิดประตูและหีบเองได้', 'ถ้าปิด ผู้เล่นต้องขอคุณก่อนทุกครั้ง', { k: 'askUse', v: !ROOM.askUse })}</ul>
+    ${M.bg ? '<button class="btn w100" data-do="refit">จัดตารางให้ตรงกับรูปแมพ</button>' : ''}<button class="btn w100" data-do="gather">เรียกทุกคนมารวมที่จุดที่คลิก</button>
     <h3>กติกา</h3><ul class="switches">${o('casual', 'โหมดสบาย ๆ', 'เดินได้ทุกที่ ไม่นับระยะ ไม่มีกำบัง ปิดเพื่อเล่นตามช่องแบบจริงจัง')}${o('autoRules', 'คิดเลขให้อัตโนมัติ', 'ใช้ AC และดาเมจอาวุธจริง ถ้าปิด DM ตั้งเกณฑ์เองทุกครั้ง')}${o('autoMon', 'มอนสเตอร์เล่นเอง', 'เดินและโจมตีเองเมื่อถึงตา')}${flip('TOGGLE_LOCK', ROOM.lockTurns, 'ทอยได้เฉพาะตาตัวเอง', 'ใช้ตอนต่อสู้', {})}</ul><h3>ร้านค้า</h3><ul class="switches">${flip('TOGGLE_SHOP', ROOM.shopOpen, `เปิด${h(ROOM.shopName)}`, 'ผู้เล่นซื้อ ขาย ต่อราคาได้', {})}</ul>${shopPicker()}
     <h3>ชื่อห้อง</h3><div class="row gap8"><input id="room-rename" value="${h(ROOM.name)}" maxlength="50" aria-label="ชื่อห้อง"><button class="btn" data-do="rename">เปลี่ยน</button></div>`;
 }
 const THEME_IC = { dungeon: 'stone-wall', cave: 'cave-entrance', forest: 'pine-tree', tavern: 'beer-stein', temple: 'greek-temple', volcano: 'burning-meteor' };
-const leaveFight = () => !ROOM.combat.active || confirm('กำลังต่อสู้กันอยู่ ถ้าย้ายแมพการต่อสู้จะจบทันที ย้ายเลยไหม?');
+const leaveFight = () => !fightId() || confirm('กำลังต่อสู้กันอยู่ ถ้าย้ายแมพการต่อสู้จะจบทันที ย้ายเลยไหม?');
 Object.assign(DO, {
-  goto(id) { if (leaveFight()) act('MAP_SWITCH', { id }); }, editmap(id) { UI.st = { ...(UI.st || {}), scene: id }; DO.mode('studio'); }, gather() { toast('คลิกจุดบนแมพที่จะพาปาร์ตี้ไป'); BattleMap.setMode({ k: 'gather' }); },
+  goto(id) { if (leaveFight()) act('MAP_SWITCH', { id }); }, editmap(id) { DO.mode('studio', id); }, gather() { toast('คลิกจุดบนแมพนี้ที่จะให้ทุกคนมารวมกัน'); BattleMap.setMode({ k: 'gather' }); },
   rename() { act('RENAME', { name: $('#room-rename').value }, 'เปลี่ยนชื่อห้องแล้ว'); },
 });
 function rewardModal(id) {
