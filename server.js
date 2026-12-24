@@ -54,7 +54,7 @@ const mod = (score) => Math.floor(((score || 10) - 10) / 2);
 const XP_TABLE = [0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000, 85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000];
 const levelFromXp = (xp) => { let l = 1; for (let i = 0; i < XP_TABLE.length; i++) if (xp >= XP_TABLE[i]) l = i + 1; return l; };
 const ITEM_TYPES = ['consumable', 'weapon', 'armor', 'shield', 'trinket', 'misc'];
-const MAX_PLAYERS = 8, Monsters = require('./content/monsters.js'), Items = require('./content/items.js');
+const MAX_PLAYERS = 8, Monsters = require('./content/monsters.js'), Items = require('./content/items.js'), JOB_CARDS = require('./public/jobs.js').LIST.flatMap(j => j.cards);
 
 function hashPw(pw, salt = crypto.randomBytes(16).toString('hex')) {
     return { salt, hash: crypto.scryptSync(pw, salt, 64).toString('hex') };
@@ -71,7 +71,7 @@ const DiceMath = require('./public/dice-math.js');
 const parseDice = DiceMath.parse;
 const rollExpr = (expr) => DiceMath.roll(expr, rand);
 const Spells = require('./public/spells.js');
-const Rules = require('./public/rules.js');
+const Rules = require('./public/rules.js'), Races = require('./public/races-more.js');
 const validExpr = (e) => { const s = str(e, 30).replace(/\s+/g, ''); return s && parseDice(s) ? s : ''; };
 
 // ---- items
@@ -120,7 +120,7 @@ const effectiveAC = (ch) => {
     for (const k of ['armor', 'shield']) { const it = ch.inventory.find(i => i.uid === ch.equipped[k]); if (it) ac += it.acBonus || 0; }
     for (const u of ch.equipped.worn || []) ac += ch.inventory.find(i => i.uid === u)?.acBonus || 0;
     if (!ch.equipped.armor) { if (ch.classKey === 'barbarian') ac += Math.max(0, mod(ch.stats?.CON)); if (ch.classKey === 'monk') ac += Math.max(0, mod(ch.stats?.WIS)); if (ch.raceKey === 'lizardfolk') ac += 3; if (ch.raceKey === 'tortle') ac = Math.max(ac, 17); }
-    if (ch.raceKey === 'warforged') ac++; if (Rules.hasFeat(ch, 'stone')) ac++;
+    if (ch.raceKey === 'warforged') ac++; ac += Races.find(ch.raceKey)?.ac || 0; if (Rules.hasFeat(ch, 'stone')) ac++;
     ac += Rules.sum(ch, 'ac');
     for (const re of [/Shielded/, /Hasted/]) if ((ch.statuses || []).some(s => re.test(s))) ac += 2;
     return ac;
@@ -1124,7 +1124,7 @@ io.on('connection', (socket) => {
                 if (it.heal) { const r = rollExpr(it.heal); if (r) { const before = myCh.hp; setPlayerHp(room, u.key, myCh.hp + r.total); hpFx(room, 'p:' + u.key, myCh.hp - before); parts.push(`ฟื้นฟู HP +${myCh.hp - before} (ทอย ${it.heal} = ${r.total})`); } }
                 if (it.restoreSp) { const r = rollExpr(it.restoreSp); if (r) { const before = myCh.sp; myCh.sp = Math.min(myCh.maxSp, myCh.sp + r.total); parts.push(`ฟื้นฟู SP +${myCh.sp - before}`); } }
                 if (it.buff) { const en = Battle.ent(room, 'p:' + u.key); Battle.addStatus(en, it.buff, it.rounds); parts.push(`ได้ ${it.buff}`); }
-                if (it.cast) { const sp = spellsOf(dmU).concat(Spells.DEFAULTS).find(q => q.id === it.cast); if (!need(sp, 'ม้วนนี้อ่านไม่ออกแล้ว')) return; (myCh.cards = myCh.cards || []).push({ ...Battle.cleanSpell(sp), id: uid('cd'), custom: true, once: true, lvl: 1, cost: 0 }); parts.push(`ได้การ์ด "${sp.n}" ใช้ได้หนึ่งครั้ง`); }
+                if (it.cast) { const sp = spellsOf(dmU).concat(Spells.DEFAULTS, Spells.BOOK, JOB_CARDS).find(q => q.id === it.cast); if (!need(sp, 'ม้วนนี้อ่านไม่ออกแล้ว')) return; (myCh.cards = myCh.cards || []).push({ ...Battle.cleanSpell(sp), id: uid('cd'), custom: true, once: true, lvl: 1, cost: 0 }); parts.push(`ได้การ์ด "${sp.n}" ใช้ได้หนึ่งครั้ง`); }
                 removeFromInv(myCh, it.uid, 1);
                 sys(room, `${gl(it.icon)}${myCh.name} ใช้ ${it.name}${parts.length ? ' — ' + parts.join(', ') : ''}`, 'good');
                 break;

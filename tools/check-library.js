@@ -9,7 +9,7 @@ const only = process.argv[2], bad = [], warn = [], no = (ok, w, t) => { if (!ok)
 const types = (w, l, k) => { for (const t of l || []) no(Rules.TYPES[t], w, `${k}: ชนิดดาเมจ ${t}`); };
 // ---------- มอนสเตอร์
 const set = (f) => { const out = []; const was = M.list.length; const api = M.kit; const list = []; require('../content/' + f)({ ...api, m: (...a) => { const n = M.list.length; api.m(...a); list.push(M.list[n]); } }); M.list.length = was; return list; };
-const A = M.kit && fs.existsSync(path.join(root, 'content/monsters-a.js')) ? set('monsters-a.js') : [], B = M.kit && fs.existsSync(path.join(root, 'content/monsters-b.js')) ? set('monsters-b.js') : [];
+const A = M.kit && fs.existsSync(path.join(root, 'content/monsters-a.js')) ? set('monsters-a.js') : [], B = M.kit && fs.existsSync(path.join(root, 'content/monsters-b.js')) ? set('monsters-b.js') : [], C = M.kit && fs.existsSync(path.join(root, 'content/monsters-c.js')) ? set('monsters-c.js') : [];
 const base = M.base || [], names = new Map([...base.map(b => b.name), ...Object.keys(M.UPGRADE)].map(n => [n, 'เดิม'])), ens = new Map();
 const HP = { 0: [1, 12], .125: [4, 20], .25: [5, 35], .5: [9, 45], 1: [13, 60], 2: [22, 95], 3: [35, 115], 4: [45, 135], 5: [50, 160], 6: [60, 180], 7: [70, 195], 8: [80, 210], 9: [90, 230], 10: [95, 250] }, DPR = { 0: [0, 5], .125: [2, 9], .25: [2, 12], .5: [3, 16], 1: [5, 24], 2: [8, 36], 3: [12, 45], 4: [15, 55], 5: [18, 65], 6: [20, 75], 7: [22, 82], 8: [25, 90], 9: [28, 100], 10: [30, 110] };
 function beast(b, f) {
@@ -20,7 +20,7 @@ function beast(b, f) {
     const ids = new Set(); for (const q of b.moves || []) { no(!ids.has(q.id), w, `ท่า id ซ้ำ ${q.id}`); ids.add(q.id); no(b.dc, w, 'มีท่าพิเศษแต่ไม่มี dc'); no(['save', 'auto', 'heal', 'buff', 'attack', 'teleport', 'free'].includes(q.kind), w, `ท่า ${q.n} kind ${q.kind}`); no(Sp.FX[q.fx], w, `ท่า ${q.n} fx ${q.fx}`); no(Sp.SHAPES[q.shape] !== undefined, w, `ท่า ${q.n} shape`); if (q.shape) no(q.size >= 5, w, `ท่า ${q.n} ไม่มีขนาด`); if (q.dmg) no(dice(q.dmg), w, `ท่า ${q.n} ${q.dmg}`); if (q.status) no(CONDS.includes(q.status), w, `ท่า ${q.n} สถานะ ${q.status}`); if (q.kind === 'save') no(q.save, w, `ท่า ${q.n} ไม่มี save`); no((q.desc || '').length <= 90, w, `ท่า ${q.n} desc ยาว`); no(q.rc || q.kind === 'free' || !q.dmg, w, `ท่า ${q.n} ไม่มี rc`); }
     if (b.lv < 10) { const dpr = (avg(b.dmg) + avg(b.on?.dmg) * .6) * (b.multi || 1), h = HP[b.lv], d = DPR[b.lv]; if (h && (b.hp < h[0] * .6 || b.hp > h[1] * 1.3)) warn.push(`${w} CR ${b.lv}: HP ${b.hp} ควรอยู่ราว ${h.join('-')}`); if (d && (dpr > d[1] * 1.2 || dpr < d[0] * .5)) warn.push(`${w} CR ${b.lv}: ดาเมจต่อตา ${dpr.toFixed(0)} ควรอยู่ราว ${d.join('-')}`); } if (b.leg || b.la) no(b.lv >= 10, w, 'leg/la เฉพาะ CR 10 ขึ้นไป');
 }
-if (!only || only === 'a') A.forEach(b => beast(b, 'ก')); if (!only || only === 'b') B.forEach(b => beast(b, 'ข'));
+if (!only || only === 'a') A.forEach(b => beast(b, 'ก')); if (!only || only === 'b') B.forEach(b => beast(b, 'ข')); if (!only || only === 'c') C.forEach(b => beast(b, 'ค'));
 // ---------- คาถา
 const mk = (id, n, en, icon, classes, lvl, cost, kind, range, fx, o, desc) => ({ id, n, en, icon, classes: String(classes).split(' '), lvl, cost, kind, range, fx, shape: '', size: 0, dmg: '', save: '', status: '', rounds: 0, desc, ...o }), X = more(mk);
 if (!only || only === 'spells') {
@@ -46,5 +46,5 @@ if (!only || only === 'spells') {
     console.log(`อาชีพใหม่ ${J.length} อาชีพ การ์ด ${seen.size} ใบ สาย ${J.length * 3}`);
     console.log(`คาถาใหม่ ${X.length} บท เป็น free ${X.filter(q => q.kind === 'free').length} บท รวมทั้งหมด ${X.length + old.length}`);
 }
-console.log(`มอนสเตอร์ ก ${A.length} ข ${B.length} เดิม ${base.length + Object.keys(M.UPGRADE).length} รวม ${A.length + B.length + base.length + Object.keys(M.UPGRADE).length}`);
+console.log(`มอนสเตอร์ ก ${A.length} ข ${B.length} ค ${C.length} เดิม ${base.length + Object.keys(M.UPGRADE).length} รวม ${A.length + B.length + C.length + base.length + Object.keys(M.UPGRADE).length}`);
 if (warn.length) console.log(`เตือน ${warn.length}\n` + warn.slice(0, 40).join('\n')); if (bad.length) { console.log(`ผิด ${bad.length}\n` + bad.slice(0, 60).join('\n')); process.exit(1); } console.log('ถูกทุกชิ้น');

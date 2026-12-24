@@ -15,7 +15,8 @@
   const typeOfFx = (fx) => TYPES[fx] ? fx : FX_TYPE[fx] || '';
   // รูปของอาวุธดูจากชื่อ อาวุธเริ่มต้นทุกอาชีพและที่ตั้งชื่อเองจึงไม่กลายเป็นดาบไปหมด
   const WEAPON_ICONS = [[/กรด|ขวดยา|บีกเกอร์/, 'round-bottom-flask'], [/ระเบิด|ขวด|bomb/i, 'molotov'], [/ปืน|gun/i, 'pistol-gun'], [/หน้าไม้|crossbow/i, 'crossbow'], [/ธนู|bow/i, 'bow-arrow'], [/หอก|ส้อม|ตรีศูล|สามง่าม|spear/i, 'trident'], [/ขวาน|axe/i, 'battle-axe'], [/ไมโครโฟน/, 'sonic-shout'], [/แส้|whip/i, 'rope-coil'], [/หมัด|กำปั้น|fist/i, 'punch'],
-    [/ค้อน|กระบอง|ประแจ|เบสบอล|พลอง|กระทะ|hammer|mace/i, 'warhammer'], [/ไม้เท้า|คทา|staff|wand/i, 'wizard-staff'], [/มีด|dagger|knife/i, 'plain-dagger'], [/คาตานะ|เคียว|katana/i, 'saber-slash']];
+    [/ค้อน|กระบอง|ประแจ|เบสบอล|พลอง|กระทะ|hammer|mace/i, 'warhammer'], [/ไม้เท้า|คทา|staff|wand/i, 'wizard-staff'], [/มีด|dagger|knife/i, 'plain-dagger'], [/คาตานะ|เคียว|katana/i, 'saber-slash'],
+    [/ด้าย/, 'rope-coil'], [/การ์ด/, 'pawn'], [/ไม้ถู|ไม้เรียว/, 'wizard-staff'], [/กรงเล็บ/, 'bleeding-wound'], [/เข็ม/, 'plain-dagger'], [/พัด/, 'whirlwind'], [/กระเป๋า/, 'swap-bag'], [/หมวก/, 'visored-helm'], [/คีย์บอร์ด/, 'warhammer']];
   const iconOfWeapon = (name) => (WEAPON_ICONS.find(([re]) => re.test(String(name || ''))) || [0, 'broadsword'])[1];
   function typeOfWeapon(it) {
     if (!it) return 'blunt'; if (TYPES[it.dt]) return it.dt; const n = String(it.name || '');
@@ -26,6 +27,7 @@
 
   // ---------- เผ่า: สิ่งที่คำอธิบายเผ่าบอกไว้ ระบบคิดให้จริง
   const RACE_RES = { dragonborn: ['fire'], tiefling: ['fire'], dwarf: ['poison'], warforged: ['poison'], aasimar: ['holy', 'necro'], genasi: ['lightning', 'ice'], triton: ['ice'], goliath: ['ice'] };
+  for (const r of (typeof module !== 'undefined' && module.exports ? require('./races-more.js') : typeof RacesMore !== 'undefined' ? RacesMore : null)?.LIST || []) RACE_RES[r.k] = r.res;
 
   // แพ้ 2 เท่า ทนครึ่งหนึ่ง กันได้หมด 0 ถ้าทั้งแพ้ทั้งทนให้หักล้างกัน
   function affinity(type, o) {

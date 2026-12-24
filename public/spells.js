@@ -136,7 +136,9 @@
   // ชุดใหญ่ในตำรา (public/spells-more.js) ต้องเรียนก่อนถึงจะใช้ได้
   const MORE = NODE ? require('./spells-more.js') : typeof SpellsMore !== 'undefined' ? SpellsMore : null, PATHS = NODE ? require('./paths.js') : typeof Paths !== 'undefined' ? Paths : null, JOBS = NODE ? require('./jobs.js') : typeof Jobs !== 'undefined' ? Jobs : null, BOOK = MORE ? MORE(s).map(x => ({ ...x, book: true })) : [];
   // ท่าประจำเผ่า ได้มาพร้อมเผ่า ไม่ต้องตั้งค่า
+  const RACES = typeof module !== 'undefined' && module.exports ? require('./races-more.js') : typeof RacesMore !== 'undefined' ? RacesMore : null;
   const RACE = Object.fromEntries(Object.entries({
+    ...Object.fromEntries((RACES?.LIST || []).map(r => [r.k, r.card])),
     dragonborn: ['ลมหายใจมังกร', 'Dragon Breath', 'dragon-head', 2, 'save', 0, 'fire', { shape: 'cone', size: 15, dmg: '2d8', save: 'DEX', half: true, up: '1d8' }, 'พ่นไฟจากสายเลือดมังกร'],
     aasimar: ['สัมผัสแห่งแสง', 'Healing Hands', 'healing', 1, 'heal', 5, 'heal', { dmg: '2d4', up: '1d4' }, 'แตะแล้วแผลปิด'],
     tiefling: ['เพลิงนรก', 'Infernal Flame', 'small-fire', 1, 'save', 60, 'fire', { dmg: '2d6', save: 'DEX', half: true, up: '1d6' }, 'สายเลือดปีศาจตอบโต้'],

@@ -273,6 +273,9 @@
     ['militia', 'ชาวบ้านบางใจ', 'torch', 'ตีด้วยแรงโมโห', { xd: '1d4' },
       ['ลุยด้วยกัน', 'torch', 2, 'buff', 30, 'fire', circle(15, { status: 'ใจสู้ (Villager Spirit)', rounds: 3, mod: { atk: 2 }, quick: true }), 'ทั้งวงโจมตี +2'], ['ปกป้องหมู่บ้าน', 'village', 5, 'attack', 'W', 'slash', { dmg: 'W+6d8', push: 3 }, 'ถอยไม่ได้แล้ว ข้างหลังคือบ้าน']]]);
 
+  // ชุดเสริมรอบสอง อยู่อีกไฟล์เพราะยาว ในเบราว์เซอร์ต้องโหลดก่อนไฟล์นี้
+  (typeof module !== 'undefined' && module.exports ? require('./jobs-more.js') : self.JobsMore)({ job, around, circle, cone, line });
+
   const BY = Object.fromEntries(LIST.map(j => [j.k, j])), find = (k) => (typeof k === 'string' && Object.hasOwn(BY, k) ? BY[k] : null);
   // ช่องที่หน้าสร้างตัวละครใช้ (รูปแบบเดียวกับ GAME.CLASSES)
   const CLASSES = LIST.map(({ g, k, n, en, hd, main, cast, gold, wpn, arm, role, diff, desc }) => ({ g, k, n, en, hd, main, cast, gold, wpn, arm, role, diff, desc }));

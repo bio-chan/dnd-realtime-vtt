@@ -310,12 +310,10 @@ function openCreator(creating) {
   renderPickers(); renderStatEditor(); crPreview(); $('#cr-random').classList.toggle('hidden', !creating);
   show('scr-create');
 }
-// ตัวพร้อมเล่น: รูปกับวิธีเล่นมาคู่กัน มือใหม่เลือกครั้งเดียวจบ มีสามพวก 6 ตัวแรกเป็นแฟนตาซี ที่เหลือมาจาก jobs.js
-const HEROES = [['duck-viking', 'เป็ดไวกิ้ง', 'barbarian', 'บุกหน้า ตีแรง'], ['fox-archer', 'จิ้งจอกนักธนู', 'ranger', 'ยิงธนูจากไกล ๆ'], ['bear-knight', 'หมีอัศวิน', 'knight', 'ยืนรับแทนเพื่อน'], ['cat-witch', 'แม่มดแมว', 'sorcerer', 'ยิงเวทมนตร์'], ['bandit', 'โจรเงา', 'rogue', 'ย่องเงียบ แทงทีเผลอ'], ['fairy', 'ภูตจิ๋ว', 'cleric', 'รักษาเพื่อน']];
-HEROES.push(...Jobs.LIST.map(j => [j.k, j.hero[0], j.k, j.hero[1], j.g]));
-const HERO_TABS = [['', 'แฟนตาซี'], ['anime', 'อนิเมะ'], ['folk', 'คนธรรมดา']]; let heroTab = '';
+// ตัวพร้อมเล่น: รูปกับวิธีเล่นมาคู่กัน มือใหม่เลือกครั้งเดียวจบ รายชื่ออยู่ใน heroes.js
+const { LIST: HEROES, TABS: HERO_TABS } = Heroes; let heroTab = '';
 function pickHero(i) { heroTab = HEROES[i][4] || '';
-  const [art, , cls] = HEROES[i]; cr.hero = i; $('#cr-class').value = cls; $('#cr-class').dispatchEvent(new Event('change')); $('#cr-std').click(); suggest(); cr.look = artLook('art:' + art); setPortrait('art:' + art); crPreview(); drawHeroes();
+  const [art, , cls, , , race] = HEROES[i]; cr.hero = i; $('#cr-race').value = race; $('#cr-race').dispatchEvent(new Event('change')); $('#cr-class').value = cls; $('#cr-class').dispatchEvent(new Event('change')); $('#cr-std').click(); suggest(); cr.look = artLook('art:' + art); setPortrait('art:' + art); crPreview(); drawHeroes();
 }
 function drawHeroes() {
   const more = $('.creator').classList.contains('more'); $('#cr-name').placeholder = cr.quick && !more ? `ไม่ตั้งก็ชื่อ ${HEROES[cr.hero ?? 0][1]}` : 'เช่น เป็ดไวกิ้ง';

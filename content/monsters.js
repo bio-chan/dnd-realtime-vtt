@@ -138,5 +138,5 @@ const UPGRADE = {
     'พ่อค้าเร่': { kind: 'คน', lv: 0, st: [0, 0, 0, 1, 1, 2], ally: true, where: ['tavern', 'forest'] },
 };
 // ชุดเพิ่ม: ครบทุกตัวใน SRD 5.2.1 และผีไทย
-const base = [...list], kit = { m, mv, breath, S, UNDEAD, BUILT }; require('./monsters-a.js')(kit); require('./monsters-b.js')(kit);
+const base = [...list], kit = { m, mv, breath, S, UNDEAD, BUILT }; require('./monsters-a.js')(kit); require('./monsters-b.js')(kit); require('./monsters-c.js')(kit);
 module.exports = { base, kit, list, UPGRADE, S, XP, mv, find: (name) => list.find(x => x.name === name) };

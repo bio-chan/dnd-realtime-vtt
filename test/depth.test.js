@@ -41,7 +41,7 @@ const PLAY = [
     async function reactsPaths() {
         const { dm, ps } = await table([['aaa', 'wizard'], ['bbb', 'fighter']], 9), a = ps.aaa, b = ps.bbb; const give = async (key, card) => { await dm.ok('CARD_GIVE', { key, card }); await wait(6); return me(ps[key], key).cards.find(c => c.n === card.n).id; }, S = (n, kind, o) => ({ n, kind, icon: 'fireball', lvl: 1, cost: 1, range: 60, fx: 'fire', classes: [], ...o });
         // สายอาชีพ ตำรา ข้ามอาชีพ
-        assert.equal(Paths.LIST.length, 114); await a.bad('PATH', { id: 'fighter-champion' }, /ไม่ใช่สาย/); await a.ok('PATH', { id: 'wizard-abjurer' }); await wait(6); const ac0 = me(b, 'bbb').ac; assert.equal(me(a, 'aaa').path, 'wizard-abjurer'); assert.equal(me(a, 'aaa').ac, 13); await a.bad('PATH', { id: 'wizard-evoker' }, /เลือกสายไปแล้ว/); assert(Spells.known(me(a, 'aaa'), a.room.spells).some(s => s.id === 'pwizardabjurer3')); pass('เลือกสายอาชีพ: ของติดตัวมีผลทันที การ์ดของสายขึ้นมือ เปลี่ยนเองไม่ได้');
+        assert.equal(Paths.LIST.length, 162); await a.bad('PATH', { id: 'fighter-champion' }, /ไม่ใช่สาย/); await a.ok('PATH', { id: 'wizard-abjurer' }); await wait(6); const ac0 = me(b, 'bbb').ac; assert.equal(me(a, 'aaa').path, 'wizard-abjurer'); assert.equal(me(a, 'aaa').ac, 13); await a.bad('PATH', { id: 'wizard-evoker' }, /เลือกสายไปแล้ว/); assert(Spells.known(me(a, 'aaa'), a.room.spells).some(s => s.id === 'pwizardabjurer3')); pass('เลือกสายอาชีพ: ของติดตัวมีผลทันที การ์ดของสายขึ้นมือ เปลี่ยนเองไม่ได้');
         const book = a.room.spells.filter(s => s.book); assert(book.length >= 270); assert(!Spells.known(me(a, 'aaa'), a.room.spells).some(s => s.book)); const can = book.filter(s => !Spells.cantLearn(me(a, 'aaa'), s, 9)); for (const s of can.slice(0, 11)) await a.ok('BOOK', { id: s.id, on: true }); await a.bad('BOOK', { id: can[11].id, on: true }, /จำได้ 11 บท/); await a.ok('BOOK', { id: can[0].id, on: false }); await a.ok('BOOK', { id: can[11].id, on: true }); assert.equal(Spells.known(me(a, 'aaa'), a.room.spells).filter(s => s.book).length, 11); await a.bad('BOOK', { id: book.find(s => s.lvl > 9).id, on: true }, /เลเวล|อาชีพ/); pass(`ตำราเวท ${book.length} บท: ไม่รกมือ เรียนได้ตามเลเวล ลืมแล้วเรียนใหม่ได้`);
         const heal = b.room.spells.find(s => s.id === 'curewounds'); await b.bad('BOOK', { id: heal.id, on: true }, /ไม่ใช่คาถา/); await b.ok('ALT', { k: 'cleric' }); await b.ok('BOOK', { id: heal.id, on: true }); assert(Spells.known(me(b, 'bbb'), b.room.spells).some(s => s.id === 'curewounds')); await b.ok('ALT', { k: '' }); assert(!me(b, 'bbb').book.length); pass('เรียนข้ามอาชีพได้ เลิกแล้วคาถาของอาชีพนั้นหายไป');
         // ท่าเร็ว ร่ายซ้ำฟรี ผลต่อเนื่อง
@@ -95,8 +95,8 @@ const PLAY = [
     },
     async function jobs() {
         // อาชีพแนวอนิเมะและคนธรรมดา: สร้างได้จริงทุกอาชีพ ได้การ์ดครบตามเลเวล เลือกสายได้ ใช้การ์ดของตัวเองได้
-        const ALL = require('../public/jobs.js').LIST; require('../public/data.js'); assert.equal(ALL.length, 16); assert.equal(globalThis.GAME.CLASSES.at(-1).k, 'custom');
-        for (const J of [ALL.slice(0, 8), ALL.slice(8)]) {
+        const ALL = require('../public/jobs.js').LIST; require('../public/data.js'); assert.equal(ALL.length, 32); assert.equal(globalThis.GAME.CLASSES.at(-1).k, 'custom');
+        for (const J of [0, 8, 16, 24].map(i => ALL.slice(i, i + 8))) {
         const { dm, ps } = await table(J.map(j => [j.k, j.k]), 1);
         for (const j of J) {
             const c = me(dm, j.k), have = Spells.known(c, dm.room.spells).filter(s => s.job); assert.equal(c.classKey, j.k); assert.deepEqual(have.map(s => s.id).sort(), j.cards.map(q => q.id).sort(), j.n + ' การ์ดไม่ครบ');
@@ -109,7 +109,7 @@ const PLAY = [
         await dm.ok('COMBAT_START');
         for (const j of J) { const id = 'p:' + j.k, card = j.cards.find(q => ['attack', 'save', 'auto'].includes(q.kind)); for (let i = 0; i < 20 && turnId(dm) !== id; i++) await dm.ok('COMBAT_NEXT'); await dm.ok('PLACE', { id: F, x: 12, y: 8 }); const t = dm.room.map.tokens; await dm.ok('PLACE', { id, x: 11, y: 8 }); await wait(6); const r = await ps[j.k].act('CAST', { spell: card.id, target: F, x: 12, y: 8 }); assert(!r.error, `${j.n} ใช้ ${card.n}: ${r.error}`); while (['roll_hit', 'roll_dmg'].includes(dm.room.action?.stage)) await ps[j.k].ok(dm.room.action.stage === 'roll_hit' ? 'ATK_HIT' : 'ATK_DMG'); await dm.ok('PLACE', { id, x: J.indexOf(j), y: 1 }); }
         }
-        pass('16 อาชีพใหม่ สร้างตัว เลือกสาย เลเวล 1 ถึง 20 และใช้การ์ดของตัวเองได้');
+        pass('32 อาชีพใหม่ สร้างตัว เลือกสาย เลเวล 1 ถึง 20 และใช้การ์ดของตัวเองได้');
     }, async function jobCards() { await castAll('การ์ดประจำอาชีพใหม่', require('../public/jobs.js').LIST.flatMap(j => j.cards)); },
 ];
 async function castAll(label, cards) {

@@ -5,14 +5,14 @@
 // =====================================================================
 const Grid = require('./public/grid.js');
 const Spells = require('./public/spells.js');
-const Rules = require('./public/rules.js');
+const Rules = require('./public/rules.js'), Races = require('./public/races-more.js');
 const Paths = require('./public/paths.js');
 const Places = require('./content/places.js');
 require('./public/data.js');
 const { CLASSES } = globalThis.GAME;
 
 const FT = 5, MAX_SCENES = 40, FAR = 60, MAX_W = 60, MAX_H = 60;
-const DARKVISION = new Set(['elf', 'woodelf', 'drow', 'dwarf', 'gnome', 'tiefling', 'halfelf', 'halforc', 'orc', 'aasimar', 'kenku', 'goblin', 'genasi', 'triton', 'tabaxi']);
+const DARKVISION = new Set(['elf', 'woodelf', 'drow', 'dwarf', 'gnome', 'tiefling', 'halfelf', 'halforc', 'orc', 'aasimar', 'kenku', 'goblin', 'genasi', 'triton', 'tabaxi', ...Races.LIST.filter(r => r.dark).map(r => r.k)]);
 const PAINT = new Set(Object.keys(Grid.TILES).filter(t => t !== '?'));
 
 module.exports = function createBattle(S) {
@@ -245,7 +245,7 @@ module.exports = function createBattle(S) {
     function savingThrow(e, stat, dc, o = {}) {
         if (/STR|DEX/.test(stat) && helpless(e)) return { ok: false, total: 0 }; let adv = 0, dis = 0; const race = e.type === 'player' && e.obj.raceKey;
         if (o.magic && (trait(e, 'magres') || (race === 'gnome' && /INT|WIS|CHA/.test(stat)))) adv++; if (stat === 'DEX' && (o.room?.combat.dodge?.[e.id] || has(e, /Hasted/))) adv++;
-        if (o.type === 'poison' && (race === 'dwarf' || race === 'warforged')) adv++; if (stat === 'STR' && has(e, /Raging/)) adv++; if (stat === 'DEX' && has(e, /Restrained/)) dis++;
+        if (o.type === 'poison' && (race === 'dwarf' || race === 'warforged' || (race && Races.find(race)?.tough))) adv++; if (stat === 'STR' && has(e, /Raging/)) adv++; if (stat === 'DEX' && has(e, /Restrained/)) dis++;
         const r = d20(saveBonus(e, stat), adv && !dis ? 'ADV' : dis && !adv ? 'DIS' : 'NORMAL', e, 'sv'); let ok = r.total >= dc;
         if (!ok && e.obj.legLeft > 0) { e.obj.legLeft--; ok = true; if (o.room) note(o.room, e.id, `👑 ${e.name} ฝืนต้านไว้ได้ (เหลืออีก ${e.obj.legLeft} ครั้ง)`, 'bad'); } return { ok, total: r.total, d: r.d };
     }

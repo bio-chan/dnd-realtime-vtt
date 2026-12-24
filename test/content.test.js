@@ -29,7 +29,15 @@ const texts = (o, out = []) => { if (typeof o === 'string') out.push(o); else if
 for (const m of M.list) { const w = 'มอนสเตอร์ ' + m.name; need(!m.icon || ICONS[m.icon] || !/^[a-z0-9-]+$/.test(m.icon), w, `ไอคอน ${m.icon}`); if (m.look?.img) need(ART.has(m.look.img.slice(4)), w, `ภาพ ${m.look.img}`); need(dice(m.dmg), w, m.dmg); for (const t of [m.on, ...(m.moves || [])]) if (t?.status) need(CONDS.has(t.status), w, t.status); }
 for (const s of [...Spells.DEFAULTS, ...Object.values(Spells.RACE || {}), ...require('../public/jobs.js').LIST.flatMap(j => j.cards)]) if (s.status && !s.mod) need(CONDS.has(s.status), 'คาถา ' + s.n, s.status); for (const i of Items.list) if (i.buff) need(CONDS.has(i.buff), 'ของ ' + i.name, i.buff);
 require('../public/data.js'); for (const c of globalThis.GAME.CLASSES) if (c.wpn?.[0]) { const i = require('../public/rules.js').iconOfWeapon(c.wpn[0]); need(ICONS[i], 'อาวุธ ' + c.wpn[0], i); need(i !== 'broadsword' || /ดาบ/.test(c.wpn[0]), 'อาวุธ ' + c.wpn[0], 'ได้รูปดาบ'); }
+// ทักษะที่สะกดไม่ตรงกับกติกาทำให้หน้าสร้างตัวละครพังทั้งหน้า
+for (const j of require('../public/jobs.js').LIST) { const w = 'อาชีพ ' + j.n, sk = j.skills.split(' '); for (const x of [...sk, ...(j.expert || [])]) need(Rules.SKILL[x], w, 'ทักษะ ' + x); for (const x of j.expert || []) need(sk.includes(x), w, 'เก่งพิเศษแต่ไม่ถนัด ' + x); need(new Set(sk).size === sk.length, w, 'ทักษะซ้ำ'); for (const x of [j.main, j.cast, ...j.saves.split(' ')]) need(!x || /^(STR|DEX|CON|INT|WIS|CHA)$/.test(x), w, 'ค่าพลัง ' + x); }
 for (const s of Items.SHOPS) for (const x of s.items) need(item(x), 'ร้าน ' + s.name, x);
+// ตัวละครพร้อมเล่น เผ่าใหม่ และไอเทมที่ร่ายคาถา: ทุกชิ้นต้องชี้ไปหาของที่มีจริง
+const HEROES = require('../public/heroes.js'), RACES = require('../public/races-more.js').RACES, tabs = new Set(HEROES.TABS.map(t => t[0])), heroNames = new Set();
+for (const [art, name, cls, blurb, tab, race] of HEROES.LIST) { const w = 'ตัวละคร ' + name; need(!heroNames.has(name), w, 'ชื่อซ้ำ'); heroNames.add(name); need(ART.has(art), w, 'ภาพ ' + art); need(globalThis.GAME.CLASSES.some(c => c.k === cls), w, 'อาชีพ ' + cls); need(!race || globalThis.GAME.RACES.some(r => r.k === race), w, 'เผ่า ' + race); need(tabs.has(tab), w, 'แท็บ ' + tab); need(blurb.length <= 160, w, 'ยาวไป'); }
+need(HEROES.LIST.length >= 100, 'ตัวละคร', HEROES.LIST.length); need(new Set(globalThis.GAME.RACES.map(r => r.k)).size === globalThis.GAME.RACES.length, 'เผ่า', 'รหัสซ้ำ');
+const CASTS = new Set([...Spells.DEFAULTS, ...Spells.BOOK, ...require('../public/jobs.js').LIST.flatMap(j => j.cards)].map(c => c.id)); for (const i of Items.list) if (i.cast) need(CASTS.has(i.cast), 'ของ ' + i.name, 'คาถา ' + i.cast);
+
 for (const e of EVENTS) { const w = 'อีเวนต์ ' + e.name; need(ICONS[e.icon], w, e.icon); need(e.where.every(t => t === 'any' || Grid.THEMES[t]), w, 'ธีม ' + e.where); checkBeat(e, w, e, null); }
 assert.equal(new Set(EVENTS.map(e => e.id)).size, EVENTS.length); let spots = 0, scenes = 0, beats = 0;
 for (const d of STORIES) {
