@@ -113,7 +113,7 @@
       desc: 'สร้างอาชีพของคุณเอง ตั้งชื่ออาชีพในช่องด้านล่าง แล้วตกลงความสามารถกับ DM' },
   ],
   ALIGN: ['', 'Lawful Good (ดี-มีระเบียบ)', 'Neutral Good (ดี-เป็นกลาง)', 'Chaotic Good (ดี-อิสระ)', 'Lawful Neutral (กลาง-มีระเบียบ)', 'True Neutral (เป็นกลาง)', 'Chaotic Neutral (กลาง-อิสระ)', 'Lawful Evil (ชั่ว-มีระเบียบ)', 'Neutral Evil (ชั่ว-เป็นกลาง)', 'Chaotic Evil (ชั่ว-อิสระ)'],
-  CONDITIONS: ['ติดพิษ (Poisoned)', 'ล้มลง (Prone)', 'ตาบอด (Blinded)', 'ถูกมัด (Restrained)', 'ถูกจับ (Grappled)', 'หวาดกลัว (Frightened)', 'ถูกสะกด (Charmed)', 'มึนงง (Stunned)', 'อัมพาต (Paralyzed)', 'ล่องหน (Invisible)', 'หูหนวก (Deafened)', 'เหนื่อยล้า (Exhaustion)', 'ไร้ความสามารถ (Incapacitated)', 'กลายเป็นหิน (Petrified)', 'หมดสติ', 'ติดไฟ (Burning)', 'ได้รับพร (Blessed)', 'ถูกสาป (Cursed)', 'เร่งความเร็ว (Hasted)', 'คลั่ง (Raging)', 'ฟื้นตัว (Regenerating)', 'ซ่อนตัว (Hidden)', 'เรืองแสง (Glowing)', 'เสียสมาธิ (Rattled)'],
+  CONDITIONS: ['ติดพิษ (Poisoned)', 'ล้มลง (Prone)', 'ตาบอด (Blinded)', 'ถูกมัด (Restrained)', 'ถูกจับ (Grappled)', 'หวาดกลัว (Frightened)', 'ถูกสะกด (Charmed)', 'มึนงง (Stunned)', 'อัมพาต (Paralyzed)', 'ล่องหน (Invisible)', 'หูหนวก (Deafened)', 'เหนื่อยล้า (Exhaustion)', 'ไร้ความสามารถ (Incapacitated)', 'กลายเป็นหิน (Petrified)', 'หมดสติ', 'ติดไฟ (Burning)', 'ได้รับพร (Blessed)', 'ถูกสาป (Cursed)', 'เร่งความเร็ว (Hasted)', 'คลั่ง (Raging)', 'ฟื้นตัว (Regenerating)', 'ซ่อนตัว (Hidden)', 'เรืองแสง (Glowing)', 'เสียสมาธิ (Rattled)', 'อ่อนแรง (Weakened)'],
   ITEM_TYPES: { consumable: 'ใช้แล้วหมด', weapon: 'อาวุธ', armor: 'ชุดเกราะ', shield: 'โล่', trinket: 'เครื่องประดับ', misc: 'ทั่วไป' },
   POINT_COST: { 8: 0, 9: 1, 10: 2, 11: 3, 12: 4, 13: 5, 14: 7, 15: 9 },
   MAX_PLAYERS: 8,

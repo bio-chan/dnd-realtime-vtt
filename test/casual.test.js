@@ -6,8 +6,8 @@ const PORT = 4100 + Math.floor(Math.random() * 90), DATA_DIR = fs.mkdtempSync(pa
 const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT, DATA_DIR, DM_USERNAME: 'dm', DM_PASSWORD: 'test-only-pw' }, stdio: ['ignore', 'pipe', 'inherit'] });
 const wait = (ms) => new Promise(r => setTimeout(r, ms)); let n = 0; const pass = (t) => { n++; console.log('  ✓', t); };
 class P {
-  constructor() { this.s = io(URL0); this.fx = []; this.s.on('room', v => { this.room = v; this.fx.push(...(v.fx || [])); }); }
-  call(ev, d) { return new Promise(r => this.s.emit(ev, d, r)); }
+  constructor() { this.s = io(URL0); this.fx = []; this.s.on('room', v => { this.room = v.lib === 'same' ? { ...v, spells: this.room.spells, bestiary: this.room.bestiary, tales: this.room.tales } : v; this.fx.push(...(v.fx || [])); }); }
+  call(ev, d) { return new Promise(r => this.s.emit(ev, /^(createRoom|joinRoom|watch)$/.test(ev) ? { ...d, lite: true } : d, r)); }
   async ok(type, d = {}) { const r = await this.call('act', { type, ...d }); assert(!r.error, `${type}: ${r.error}`); await wait(12); return r; }
   async bad(type, d, re) { const r = await this.call('act', { type, ...d }); assert(r.error && re.test(r.error), `${type} ควรถูกปฏิเสธ ได้: ${JSON.stringify(r)}`); }
 }

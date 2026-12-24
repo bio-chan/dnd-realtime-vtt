@@ -5,6 +5,7 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Rules = api;
 })(typeof self !== 'undefined' ? self : this, function () {
+  const PATHS = typeof module !== 'undefined' && module.exports ? require('./paths.js') : typeof Paths !== 'undefined' ? Paths : null;
   const mod = (v) => Math.floor(((v || 10) - 10) / 2), profOf = (lvl) => 2 + Math.floor((lvl - 1) / 4);
 
   // ---------- ชนิดดาเมจ: มากับหน้าตาเอฟเฟกต์ จึงไม่ต้องตั้งค่าเพิ่ม
@@ -106,8 +107,35 @@
   const TRAITS = {
     pack: ['รุมกัด', 'ได้เปรียบเมื่อมีพวกเดียวกันยืนติดเป้าหมาย'], magres: ['ต้านเวท', 'ได้เปรียบเวลาทอยป้องกันคาถา'], tough: ['ไม่ยอมตาย', 'HP หมดแล้วทอยความอึด ผ่านก็ลุกเหลือ 1 ยกเว้นโดนแสงศักดิ์สิทธิ์หรือคริติคอล'],
     nimble: ['ลื่นไหล', 'เดินหนีได้โดยไม่โดนฉวยโอกาส'], ambush: ['ซุ่มโจมตี', 'รอบแรกโจมตีได้เปรียบ'], blood: ['คลั่งเลือด', 'ได้เปรียบกับเป้าหมายที่บาดเจ็บ'], shade: ['กลืนกับเงา', 'แมพมืดโจมตีได้เปรียบ แมพสว่างเสียเปรียบ'], coward: ['ใจเสาะ', 'HP น้อยแล้วถอยหนี'],
+    fly: ['บินได้', 'ข้ามพื้นเดินยาก ลาวา และกับดักบนพื้นได้'], swarm: ['ฝูง', 'อาวุธฟัน แทง ทุบโดนครึ่งเดียว HP เหลือครึ่งแล้วตีเบาลงครึ่งหนึ่ง'], charge: ['พุ่งชน', 'วิ่งมา 20 ฟุตขึ้นไปก่อนตี ดาเมจครั้งแรกแรงขึ้น'],
   };
+  // ---------- ผลต่อเนื่องที่ผูกกับสถานะ: o.eff[ชื่อสถานะ] = { ac, atk, ... } นับเฉพาะสถานะที่ยังติดตัวอยู่ จึงหายไปพร้อมกันเสมอ
+  // ac spd regen เป็นตัวเลข · atk sv เป็นตัวเลขหรือเต๋า ('1d4' '-1d4') · xd xt ดาเมจเพิ่มต่อการตี · res imm vul ธาตุ · adv ตีได้เปรียบ · guard คนตีเสียเปรียบ · th tht สวนคนตีประชิด · weak ดาเมจเหลือครึ่ง · stop ทำอะไรไม่ได้
+  function cleanMod(d) {
+    if (!d || typeof d !== 'object') return null; const o = {}, DICE = /^-?\d{0,2}d\d{1,3}([+-]\d{1,3})?$/;
+    for (const k of ['ac', 'spd', 'regen']) { const v = Math.max(-60, Math.min(60, Math.round(+d[k] || 0))); if (v) o[k] = v; }
+    for (const k of ['atk', 'sv']) { if (DICE.test(d[k])) o[k] = d[k]; else { const v = Math.max(-20, Math.min(20, Math.round(+d[k] || 0))); if (v) o[k] = v; } }
+    for (const k of ['xd', 'th']) if (DICE.test(d[k]) || /^\d{1,3}$/.test(d[k])) o[k] = String(d[k]); for (const k of ['xt', 'tht']) if (TYPES[d[k]]) o[k] = d[k];
+    for (const k of ['res', 'imm', 'vul']) { const l = (Array.isArray(d[k]) ? d[k] : []).filter(t => TYPES[t]); if (l.length) o[k] = l; } for (const k of ['adv', 'guard', 'weak', 'stop']) if (d[k]) o[k] = true;
+    return Object.keys(o).length ? o : null;
+  }
+  const mods = (o) => o?.eff || o?.path ? (o.eff ? (o.statuses || []).map(s => o.eff[s]).filter(Boolean) : []).concat(PATHS && o.path ? PATHS.modsOf(o) : []) : [];
+  const sum = (o, k) => mods(o).reduce((a, m) => a + (+m[k] || 0), 0), any = (o, k) => mods(o).some(m => m[k]), all = (o, k) => mods(o).flatMap(m => m[k] || []);
+  const modText = (m) => !m ? [] : [m.ac && `AC ${m.ac > 0 ? '+' : ''}${m.ac}`, m.atk && `โจมตี ${/^-/.test(m.atk) ? '' : '+'}${m.atk}`, m.sv && `ทอยป้องกัน ${/^-/.test(m.sv) ? '' : '+'}${m.sv}`, m.xd && `ตีแรงขึ้น ${m.xd}${m.xt ? ' ' + TYPES[m.xt] : ''}`, m.spd && `เดิน ${m.spd > 0 ? '+' : ''}${m.spd} ฟุต`, m.adv && 'โจมตีได้เปรียบ', m.guard && 'คนตีใส่เสียเปรียบ', m.regen && `ฟื้น ${m.regen} HP ทุกตา`,
+    m.th && `คนตีประชิดโดนสวน ${m.th}`, m.res && `ทน${m.res.map(t => TYPES[t]).join(' ')}`, m.imm && `กัน${m.imm.map(t => TYPES[t]).join(' ')}`, m.vul && `แพ้${m.vul.map(t => TYPES[t]).join(' ')}`, m.weak && 'ดาเมจเหลือครึ่ง', m.stop && 'ทำอะไรไม่ได้'].filter(Boolean);
   const RARITY = ['ทั่วไป', 'พิเศษ', 'หายาก', 'หายากมาก', 'ในตำนาน'];
+  // ---------- กติกาเสริมที่ DM เปิดปิดได้ (ผลจริงอยู่ใน house.js) [คีย์, ชื่อ, คำอธิบาย, ใช้ได้เฉพาะโหมดจริงจัง]
+  const HOUSE = [
+    ['ตีมันขึ้น', [['flank', 'โอบสองข้าง', 'เพื่อนยืนคนละฝั่งของศัตรู ตีประชิดได้ +2', true], ['crit', 'คริติคอลแรงขึ้น', 'ดาเมจเต็มลูก บวกทอยอีกครั้ง'], ['mastery', 'ท่าเฉพาะอาวุธ', 'สายนักสู้ตีแล้วผลัก ล้ม หรือฟันต่อเนื่อง แล้วแต่อาวุธ'], ['minion', 'ลูกกระจ๊อก', 'ศัตรูที่อ่อนกว่าปาร์ตี้มาก โดนทีเดียวล้ม']]],
+    ['ศัตรูฉลาดขึ้น', [['morale', 'เสียขวัญแล้วหนี', 'พวกล้มไปครึ่งหนึ่ง ที่เหลืออาจวิ่งหนี ได้ XP เหมือนเดิม'], ['lair', 'รังบอส', 'บอสอยู่ในฉาก ทุกรอบสถานที่จะเล่นงานปาร์ตี้หนึ่งอย่าง']]],
+    ['โหดขึ้น', [['fumble', 'พลาดท่า', 'ทอยได้ 1 แล้วล้ม เสียจังหวะ หรือโดนสวน'], ['wounds', 'บาดแผลติดตัว', 'HP หมดแล้วได้แผลหนึ่งอย่าง หายเมื่อพักยาว'], ['gritty', 'พักแล้วหายไม่หมด', 'พักยาวฟื้น HP กับ SP แค่ครึ่งเดียว'], ['oneitem', 'ใช้ของได้ตาละชิ้น', 'ตอนต่อสู้ ใช้ได้เฉพาะตาตัวเอง'], ['reinit', 'ทอยลำดับใหม่ทุกรอบ', 'ไม่มีใครรู้ว่ารอบหน้าใครเล่นก่อน']]],
+  ], HOUSE_KEYS = new Set(HOUSE.flatMap(g => g[1].map(x => x[0])));
+  const WOUNDS = [['แขนเจ็บ (Hurt Arm)', { atk: -1 }], ['ขาเจ็บ (Hurt Leg)', { spd: -10 }], ['ซี่โครงร้าว (Cracked Rib)', { sv: -1 }], ['ไหล่หลุด (Bad Shoulder)', { ac: -1 }]];
+  const SKY = { '': ['ปกติ', ''], rain: ['ฝนตก', 'ดาเมจไฟเหลือครึ่งเดียว'], snow: ['หิมะตก', 'ทุกคนเดินช้าลง 10 ฟุต ยกเว้นตัวที่บินได้'], wind: ['ลมแรง', 'ยิงธนู ปืน และขว้างของเสียเปรียบ'], mist: ['หมอกลง', 'เป้าหมายไกลกว่า 30 ฟุตโจมตีเสียเปรียบ'] };
+  // ท่าเฉพาะอาวุธตาม SRD 5.2 จับจากชื่ออาวุธ ทั้งไทยและอังกฤษ ตัวที่เจาะจงกว่าอยู่ก่อน
+  const MASTER = { cleave: ['ฟันกวาด', 'ตีโดนแล้วคมเลยไปโดนอีกตัวที่ยืนติดกัน'], graze: ['เฉียดก็เจ็บ', 'ตีพลาดก็ยังโดนดาเมจนิดหน่อย'], nick: ['มือไว', 'ตีโดนแล้วตีได้อีกครั้ง ตาละหนึ่งหน'], push: ['กระแทกถอย', 'ตีโดนแล้วผลักถอย 10 ฟุต'], sap: ['เบี่ยงจังหวะ', 'ตีโดนแล้วเป้าหมายโจมตีเสียเปรียบหนึ่งตา'], slow: ['ถ่วงขา', 'ตีโดนแล้วเป้าหมายเดินได้ครึ่งเดียวหนึ่งตา'], topple: ['เกี่ยวล้ม', 'ตีโดนแล้วเป้าหมายอาจล้ม'], vex: ['จับทาง', 'ตีโดนแล้วโจมตีตัวเดิมครั้งหน้าได้เปรียบ'] };
+  const ARMS = [['graze', /ดาบใหญ่|ดาบสองมือ|ง้าว|greatsword|glaive/i], ['cleave', /ขวานใหญ่|ขวานศึก|ฮัลเบิร์ด|greataxe|halberd/i], ['push', /กระบองใหญ่|ค้อนศึก|หน้าไม้ใหญ่|หน้าไม้หนัก|หลาว|greatclub|warhammer|pike|heavy crossbow/i], ['topple', /ไม้เท้า|ไม้พลอง|พลอง|ค้อนใหญ่|สามง่าม|ตรีศูล|ทวน|staff|maul|lance|trident/i], ['slow', /ธนูยาว|หน้าไม้|สลิง|แส้|ปืนยาว|ปืนคาบ|longbow|crossbow|sling|whip|musket|rifle/i], ['nick', /มีด|กริช|เคียว|dagger|knife|sickle|scimitar/i], ['vex', /ธนู|ปืน|เรเปียร์|ดาบสั้น|ขวาน|bow|gun|pistol|rapier|shortsword|axe/i], ['sap', /ดาบ|คาตานะ|หอก|กระบอง|คทา|ค้อน|sword|katana|spear|mace|flail|hammer|club/i]];
+  const mastery = (name, cls) => { if (!MARTIAL.has(cls) && cls !== 'rogue' && cls !== 'assassin') return null; const x = ARMS.find(([, re]) => re.test(String(name || ''))); return x ? { k: x[0], n: MASTER[x[0]][0], d: MASTER[x[0]][1] } : null; };
   const concDc = (dmg) => Math.min(30, Math.max(10, Math.floor(dmg / 2)));
-  return { mod, profOf, TYPES, BODY, typeOfFx, typeOfWeapon, RACE_RES, affinity, SKILLS, SKILL, savesOf, hitDie, skillsOf, skillBonus, saveBonus, attacks, cantripDice, timesDice, exhaustion, exhaustName, FEATS, FEAT, hasFeat, featsFor, picksAt, gainAt, budget, gauge, TRAITS, RARITY, concDc };
+  return { mod, profOf, TYPES, BODY, typeOfFx, typeOfWeapon, RACE_RES, affinity, SKILLS, SKILL, savesOf, hitDie, skillsOf, skillBonus, saveBonus, attacks, cantripDice, timesDice, exhaustion, exhaustName, FEATS, FEAT, hasFeat, featsFor, picksAt, gainAt, budget, gauge, cleanMod, mods, sum, any, all, modText, TRAITS, RARITY, concDc, HOUSE, HOUSE_KEYS, WOUNDS, SKY, mastery };
 });

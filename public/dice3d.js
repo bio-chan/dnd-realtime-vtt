@@ -90,7 +90,7 @@ window.Dice3D = (() => {
     list.forEach((r, i) => {
       const color = COLORS[r.s] ?? 0x5d4037;
       const mat = new T.MeshStandardMaterial({ color, metalness: 0.35, roughness: 0.35, flatShading: true,
-        emissive: opts.nat20 ? 0x664400 : opts.nat1 ? 0x440000 : 0x000000, transparent: true, opacity: r.dropped ? 0.45 : 1 });
+        emissive: 0x000000, transparent: true, opacity: r.dropped ? 0.45 : 1 });
       const g = geom(r.s);
       const mesh = new T.Mesh(g, mat);
       mesh.add(new T.LineSegments(new T.EdgesGeometry(g, 1), new T.LineBasicMaterial({ color: 0xf3d58a, transparent: true, opacity: r.dropped ? 0.3 : 0.85 })));
@@ -102,7 +102,7 @@ window.Dice3D = (() => {
       const sprite = label(r.v, tone);
       sprite.position.set(tx, ty, 2.2);
       scene.add(mesh); scene.add(sprite);
-      dice.push({ mesh, sprite, from, to: new T.Vector3(tx, ty, 0), delay: i * 70,
+      dice.push({ mesh, sprite, glow: r.dropped || r.s !== 20 ? 0 : opts.nat20 ? 0x664400 : opts.nat1 ? 0x440000 : 0, from, to: new T.Vector3(tx, ty, 0), delay: i * 70,
         spin: new T.Vector3(8 + Math.random() * 8, 8 + Math.random() * 8, 4 + Math.random() * 6) });
     });
     canvas.classList.add('show');
@@ -123,7 +123,7 @@ window.Dice3D = (() => {
       d.mesh.rotation.y += d.spin.y * dt * slow;
       d.mesh.rotation.z += d.spin.z * dt * slow * 0.5;
       const lt = Math.max(0, Math.min(1, (now - start - d.delay - 950) / 250));
-      d.sprite.material.opacity = lt;
+      d.sprite.material.opacity = lt; if (lt > 0 && d.glow) { d.mesh.material.emissive.setHex(d.glow); d.glow = 0; }
       const sc = 1.25 * (0.6 + 0.4 * lt + (lt < 1 ? Math.sin(lt * Math.PI) * 0.25 : 0));
       d.sprite.scale.set(sc, sc, 1);
     }

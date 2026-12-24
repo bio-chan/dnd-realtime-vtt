@@ -33,7 +33,7 @@ module.exports = function createStories(S, B, Play) {
     const fill = (d, st, text) => String(text || '').replace(/ ๆ/g, '\u00a0ๆ').replace(/\{(\w+)(?:\.(\w+))?\}/g, (all, k, f) => { const who = (d?.cast || []).find(c => c.id === (st?.vars?.[k] || k)); return who ? String(who[f || 'n'] ?? all) : all; });
 
     // ---------------------------------------------------------------- ตัวละคร: หาแบบจากสมุดของ DM ก่อน (เผื่อแก้ไว้) แล้วค่อยคลังกลาง
-    function beast(room, name) { return (U(room.dm).bestiary || []).find(b => b.name === name) || M.find(name) || S.defaultBestiary(S.defaultShop()).map(b => ({ ...b, ...M.UPGRADE[b.name] })).find(b => b.name === name) || null; }
+    function beast(room, name) { return S.beastsOf(U(room.dm)).find(b => b.name === name) || M.find(name) || S.defaultBestiary(S.defaultShop()).map(b => ({ ...b, ...M.UPGRADE[b.name] })).find(b => b.name === name) || null; }
     // ปรับให้พอดีกับเลเวลปาร์ตี้จริง: เรื่องที่เขียนไว้เลเวล 3 เล่นตอนเลเวล 1 หรือ 6 ก็ยังสนุก
     const swell = (expr, f, plus) => { if (!expr) return expr; let s = String(expr).replace(/(\d*)d(\d+)/, (_, n, d) => `${Math.max(1, Math.round((+n || 1) * f))}d${d}`); if (!plus) return s; const m = /([+-]\d+)$/.exec(s), v = (m ? +m[1] : 0) + plus; if (m) s = s.slice(0, m.index); return s + (v ? (v > 0 ? '+' + v : v) : ''); };
     function tune(tpl, delta) {
@@ -80,7 +80,7 @@ module.exports = function createStories(S, B, Play) {
     }
 
     // ---------------------------------------------------------------- คำสั่งในเรื่อง: ทำทีละอย่าง คืนสรุปให้ DM
-    const say = (room, name, desc) => { room.event = { name: str(name, 80), desc: str(desc, 900), img: null }; addLog(room, { kind: 'event', text: room.event.name, desc: room.event.desc }); };
+    const say = (room, name, desc) => { room.event = { name: str(name, 80), desc: str(desc, 900), img: null, t: Date.now() }; addLog(room, { kind: 'event', text: room.event.name, desc: room.event.desc }); };
     // แยกกันอยู่คนละแมพ: เรื่องที่เกิดกับตัวละครโดนเฉพาะคนที่อยู่ตรงนั้น ส่วนเงิน XP และของเป็นของทั้งปาร์ตี้
     const near = (room) => { const l = B.crew(room, scene(room)); return l.length ? l : heroes(room); };
     function whom(room, w, got, local) { const all = local ? near(room) : heroes(room); if (w === 'one') return all.length ? [all[rand(all.length) - 1]] : []; if (w === 'failed') return all.filter(k => got?.[k] === false); if (w === 'passed') return all.filter(k => got?.[k]); return all; }
@@ -90,7 +90,7 @@ module.exports = function createStories(S, B, Play) {
         for (const o of ops || []) {
             if (o.if && !test(st, o.if)) continue; const each = (f) => { for (const k of whom(room, o.who, ctx.got, !!(o.dmg || o.status || o.heal || o.clean))) f(U(k).character, k, ent(room, 'p:' + k)); };
             if (o.say) say(room, fill(d, st, o.title || ctx.title), fill(d, st, o.say));
-            if (o.foe || o.npc) { const made = spawn(room, d, st, o, sc); if (made.length) { out.push(`วาง ${made[0].baseName} ${made.length} ตัว${o.hide ? ' (ซ่อนอยู่)' : ''}`); if (B.fightScene(room) === sc) for (const m of made) if (!m.ally) S.addToCombat(room, 'monster', m.id); for (const m of made) { const p = spot(room, ent(room, 'm:' + m.id)); if (p && !o.hide) fx(room, { k: 'buff', id: 'm:' + m.id, ...p, text: o.npc ? '' : '!' }); } } }
+            if (o.foe || o.npc) { const made = spawn(room, d, st, o, sc); if (made.length) { out.push(`วาง ${made[0].baseName} ${made.length} ตัว${o.hide ? ' (ซ่อนอยู่)' : ''}`); for (const m of made) if (!m.ally) S.addToCombat(room, 'monster', m.id); for (const m of made) { const p = spot(room, ent(room, 'm:' + m.id)); if (p && !o.hide) fx(room, { k: 'buff', id: 'm:' + m.id, ...p, text: o.npc ? '' : '!' }); } } }
             if (o.gold) { each(ch => { ch.gold += amount(o.gold); }); out.push(`เงินคนละ ${o.gold}`); }
             if (o.xp) { each((ch, k) => gainXp(room, k, o.xp)); out.push(`XP คนละ ${o.xp}`); }
             if (o.level) { each((ch, k) => { const need = S.XP_TABLE[levelFromXp(ch.xp || 0)]; if (need !== undefined) gainXp(room, k, need - (ch.xp || 0)); }); out.push('ทั้งปาร์ตี้เลเวลอัป'); }
@@ -107,7 +107,7 @@ module.exports = function createStories(S, B, Play) {
             if (o.reveal) for (const id of Object.keys(sc.tokens)) if (id[0] === 'm') delete sc.tokens[id].hidden;
             if (o.gone) { const re = o.gone, hit = room.monsters.filter(m => sc.tokens['m:' + m.id] && (m.cast === re || m.baseName === re || m.tag === re || re === '*')); for (const m of hit) { S.removeFromCombat(room, 'monster', m.id); delete sc.tokens['m:' + m.id]; } room.monsters = room.monsters.filter(m => !hit.includes(m)); if (hit.length) out.push(`${hit[0].baseName} ออกจากฉาก`); }
             if (o.calm) { for (const m of room.monsters) if (sc.tokens['m:' + m.id] && (o.calm === '*' || m.cast === o.calm || m.baseName === o.calm || m.tag === o.calm)) { m.ally = true; S.removeFromCombat(room, 'monster', m.id); } out.push('ไม่เป็นศัตรูแล้ว'); if (room.combat.active && !room.combat.order.some(q => q.type === 'monster')) endFight(room); }
-            if (o.anger) for (const m of room.monsters) if (m.cast === o.anger || m.baseName === o.anger || m.tag === o.anger) { if (!m.ally) continue; delete m.ally; const t = actor(room, d, st, m.cast ? { npc: m.cast, enemy: true } : { foe: m.src || m.baseName }); if (t) Object.assign(m, { hp: Math.max(1, Math.round(m.hp / m.maxHp * t.hp)), maxHp: t.hp, ac: t.ac, atk: t.atk, dmg: t.dmg, xp: t.xp }, t.multi ? { multi: t.multi } : {}); if (B.fightScene(room) && B.fightScene(room) === B.homeOf(room, 'm:' + m.id)) S.addToCombat(room, 'monster', m.id); out.push(`${m.name} เป็นศัตรูแล้ว`); }
+            if (o.anger) for (const m of room.monsters) if (m.cast === o.anger || m.baseName === o.anger || m.tag === o.anger) { if (!m.ally) continue; delete m.ally; const t = actor(room, d, st, m.cast ? { npc: m.cast, enemy: true } : { foe: m.src || m.baseName }); if (t) Object.assign(m, { hp: Math.max(1, Math.round(m.hp / m.maxHp * t.hp)), maxHp: t.hp, ac: t.ac, atk: t.atk, dmg: t.dmg, xp: t.xp }, t.multi ? { multi: t.multi } : {}); S.addToCombat(room, 'monster', m.id); out.push(`${m.name} เป็นศัตรูแล้ว`); }
             if (o.weak) for (const m of room.monsters) if (sc.tokens['m:' + m.id] && (m.cast === o.weak || m.baseName === o.weak || m.tag === o.weak)) { m.hp = Math.max(1, Math.round(m.hp * (o.by || .6))); m.maxHp = Math.max(m.hp, Math.round(m.maxHp * (o.by || .6))); if (o.ac) m.ac += o.ac; out.push(`${m.name} อ่อนแรงลง`); }
             if (o.strong) for (const m of room.monsters) if (sc.tokens['m:' + m.id] && (m.cast === o.strong || m.baseName === o.strong || m.tag === o.strong)) { m.hp = Math.round(m.hp * (o.by || 1.3)); m.maxHp = Math.round(m.maxHp * (o.by || 1.3)); out.push(`${m.name} แข็งแกร่งขึ้น`); }
             if (o.clue && !st.clues.includes(o.clue)) { const c = d.clues?.[o.clue]; if (c) { st.clues.push(o.clue); sys(room, `🔎 ได้เบาะแส: ${fill(d, st, c.n)}`, 'gold'); out.push(`เบาะแส: ${fill(d, st, c.n)}`); } }
@@ -115,34 +115,35 @@ module.exports = function createStories(S, B, Play) {
             if (o.clock && d.clock) out.push(...tick(room, d, st, o.clock));
             if (o.shop) { const s = Items.SHOPS.find(x => x.id === o.shop); if (s) { stockShop(U(room.dm), s); room.shopOpen = true; room.haggles = {}; sys(room, `🏪 ${s.name} เปิดแล้ว! กดปุ่ม "ร้านค้า" ด้านบนเพื่อเข้าร้าน`, 'gold'); out.push(`เปิดร้าน ${s.name}`); } }
             if (o.go) { const r = travel(room, d, st, o.go); if (typeof r === 'string') out.push(r); sc = scene(room); }
-            if (o.fight) { const foes = room.monsters.some(m => !m.down && !m.ally && sc.tokens['m:' + m.id]); if (foes && !room.combat.active) { for (const id of Object.keys(sc.tokens)) if (id[0] === 'm') delete sc.tokens[id].hidden; touch(room); const er = startFight(room, o.fight === true ? null : o.fight); out.push(er || 'เริ่มต่อสู้'); } }
+            if (o.fight) { const foes = room.monsters.some(m => !m.down && !m.ally && sc.tokens['m:' + m.id]); if (foes && !room.combat.active) { for (const id of Object.keys(sc.tokens)) if (id[0] === 'm') delete sc.tokens[id].hidden; touch(room); const er = startFight(room, o.fight === true ? null : o.fight, st.maps && !d?.ev ? foesHere(room).filter(m => !m.down) : null); out.push(er || 'เริ่มต่อสู้'); } }
         } return out;
     }
-    function endFight(room) { B.combatEnd(room); room.combat = { active: false, round: 1, turn: 0, order: [] }; room.action = null; sys(room, '🕊️ การต่อสู้สิ้นสุดลง'); }
+    const { endFight, endAll } = B;
     function tick(room, d, st, by) {
         const c = d.clock, was = st.clock, out = []; st.clock = Math.max(0, Math.min(c.max, st.clock + by)); if (st.clock === was) return out;
         if (st.clock > was) for (let i = was + 1; i <= st.clock; i++) { const q = c.steps?.[i - 1]; if (q) out.push(fill(d, st, q)); if (c.at?.[i] && !st.done['clock.' + i]) { st.done['clock.' + i] = 1; out.push(...run(room, d, st, c.at[i], { title: c.n })); } }
         if (c.public) sys(room, `⏳ ${c.n}: ${st.clock} จาก ${c.max}`, st.clock > was ? 'bad' : 'good'); out.push(`${c.n} ${st.clock} จาก ${c.max}`); return out;
     }
     function travel(room, d, st, to) {
-        if (to.startsWith('end:')) { const e = d.endings.find(x => x.id === to.slice(4)); if (!e) return 'ไม่พบตอนจบนี้'; if (room.combat.active) endFight(room); st.over = st.vars.end = e.id; st.after = (d.after || []).filter(q => test(st, q.if)).map(q => fill(d, st, q.t)); say(room, fill(d, st, e.name), fill(d, st, e.read)); room.event.after = st.after; addLog(room, { kind: 'loot', text: `📖 จบเรื่อง "${d.name}"`, lines: [e.name, ...st.after, ...run(room, d, st, e.do, { title: e.name })] }); return null; }
-        const s = d.scenes.find(x => x.id === to); if (!s) return 'ไม่พบฉากนี้'; if (room.combat.active) endFight(room); const r = open(room, d, st, s); if (typeof r === 'string') return r; sys(room, `🗺️ ${d.name}: ${s.name}`, 'gold'); if (s.enter && !st.done['enter.' + s.id]) { st.done['enter.' + s.id] = 1; run(room, d, st, s.enter, { title: s.name }); } return null;
+        if (to.startsWith('end:')) { const e = d.endings.find(x => x.id === to.slice(4)); if (!e) return 'ไม่พบตอนจบนี้'; endAll(room); st.over = st.vars.end = e.id; st.after = (d.after || []).filter(q => test(st, q.if)).map(q => fill(d, st, q.t)); say(room, fill(d, st, e.name), fill(d, st, e.read)); room.event.after = st.after; addLog(room, { kind: 'loot', text: `📖 จบเรื่อง "${d.name}"`, lines: [e.name, ...st.after, ...run(room, d, st, e.do, { title: e.name })] }); return null; }
+        const s = d.scenes.find(x => x.id === to); if (!s) return 'ไม่พบฉากนี้'; endAll(room); const r = open(room, d, st, s); if (typeof r === 'string') return r; sys(room, `🗺️ ${d.name}: ${s.name}`, 'gold'); if (s.enter && !st.done['enter.' + s.id]) { st.done['enter.' + s.id] = 1; run(room, d, st, s.enter, { title: s.name }); } return null;
     }
 
     // ---------------------------------------------------------------- จังหวะ (beat): อ่าน ให้ทอย ผ่านหรือไม่ผ่าน และปุ่มทางเลือก
     // ใช้ชุดเดียวกันทั้งในเรื่องยาวและอีเวนต์เดี่ยว
     const beatsOf = (d, st) => d.ev ? [d] : d.scenes.find(s => s.id === st.at)?.beats || [], keyOf = (d, st, i) => d.ev ? 'ev' : `${st.at}.${beatsOf(d, st)[i]?.id || i}`;
     const foesHere = (room) => { const sc = scene(room); return room.monsters.filter(m => sc?.tokens['m:' + m.id] && !m.ally); };
-    const callText = (c) => c.skill ? Rules.SKILL[c.skill].n : (c.save ? `ป้องกันด้วย ${c.save}` : c.stat);
+    const STAT_TH = { STR: 'แรง', DEX: 'ความคล่อง', CON: 'ความอึด', INT: 'ความฉลาด', WIS: 'การสังเกต', CHA: 'เสน่ห์' };
+    const callText = (c) => c.skill ? Rules.SKILL[c.skill].n : c.save ? `ป้องกันด้วย${STAT_TH[c.save]}` : STAT_TH[c.stat];
     // เกณฑ์ขยับตามเลเวลปาร์ตี้เทียบกับเลเวลที่เรื่องตั้งใจไว้
     const shift = (room, d) => heroes(room).length ? Math.max(-2, Math.min(4, Math.round((avg(room) - (d.lv ? (d.lv[0] + d.lv[1]) / 2 : avg(room))) / 3))) : 0;
-    function press(room, d, st, i, a) {
+    function press(room, d, st, i, a, pick) {
         const b = beatsOf(d, st)[i]; if (!b) return 'ไม่พบขั้นนี้'; const key = keyOf(d, st, i), title = fill(d, st, b.t || b.name), mark = (k) => { st.done[`${key}/${k}`] = (st.done[`${key}/${k}`] || 0) + 1; }, got = st.rolls[key] ? Object.fromEntries(Object.entries(st.rolls[key].who).map(([k, r]) => [k, r?.ok])) : null;
         if (a === 'skip') { mark('skip'); return { lines: [] }; }
         if (a === 'read') { say(room, title, fill(d, st, b.read)); mark('read'); return { lines: run(room, d, st, b.do, { title, got }) }; }
         if (a === 'call') {
             const c = b.call; if (!c) return 'ขั้นนี้ไม่มีการทอย'; const keys = near(room).filter(k => U(k).character.hp > 0); if (!keys.length) return 'ยังไม่มีผู้เล่นให้ทอย';
-            const up = shift(room, d), err = Play.handle(room, U(room.dm), { type: 'CALL', keys: c.who === 'one' ? [keys[rand(keys.length) - 1]] : keys, skill: c.skill, stat: c.save || c.stat, save: !!c.save, dc: Math.max(5, c.dc + up), mode: c.mode, hide: c.hide, reason: fill(d, st, c.reason || title), fail: c.fail && { ...c.fail, dmg: tune({ hp: 1, atk: 0, ac: 9, xp: 0, dmg: c.fail.dmg }, up * 3).dmg }, tag: `${d.id}|${key}` });
+            const up = shift(room, d), err = Play.handle(room, U(room.dm), { type: 'CALL', keys: c.who === 'one' ? [keys.includes(pick) ? pick : keys[rand(keys.length) - 1]] : keys, skill: c.skill, stat: c.save || c.stat, save: !!c.save, dc: Math.max(5, c.dc + up), mode: c.mode, hide: c.hide, reason: fill(d, st, c.reason || title), fail: c.fail && { ...c.fail, dmg: tune({ hp: 1, atk: 0, ac: 9, xp: 0, dmg: c.fail.dmg }, up * 3).dmg }, tag: `${d.id}|${key}` });
             if (err) return err; st.rolls[key] = { who: {}, wait: true }; mark('call'); return { lines: [] };
         }
         if (a === 'ok' || a === 'no') { const r = b[a]; if (!r) return 'ขั้นนี้ไม่มีผลแบบนี้'; if (r.read) say(room, title, fill(d, st, r.read)); mark(a); return { lines: run(room, d, st, r.do, { title, got }) }; }
@@ -156,7 +157,7 @@ module.exports = function createStories(S, B, Play) {
 
     const ACTS = {
         STORY_START(room, p) {
-            const d = storyOf(p.id); if (!d) return 'ไม่พบเรื่องนี้'; if (room.combat.active) return 'จบการต่อสู้ก่อนเริ่มเรื่องใหม่'; const st = fresh(d.id);
+            const d = storyOf(p.id); if (!d) return 'ไม่พบเรื่องนี้'; if (B.fights(room).length) return 'จบการต่อสู้ก่อนเริ่มเรื่องใหม่'; const st = fresh(d.id);
             for (const [k, list] of Object.entries(d.roll || {})) st.vars[k] = list[rand(list.length) - 1]; Object.assign(st.vars, Object.fromEntries(Object.entries(p.vars || {}).filter(([k, v]) => d.roll?.[k]?.includes(v)))); const was = room.story; room.story = st; room.ev = null;
             const err = travel(room, d, st, d.scenes[0].id); if (err) { room.story = was; return err; } return { id: room.sceneId };
         },
@@ -168,7 +169,7 @@ module.exports = function createStories(S, B, Play) {
             if (!p.stay) { sys(room, `🗺️ ปาร์ตี้เดินทางมาถึง "${sc.name}"`, 'gold'); fx(room, { k: 'scene', name: sc.name }); } return { id: sc.id };
         },
         STORY_GO(room, p, d, st) { const s = d.scenes.find(x => x.id === st.at), e = p.to !== undefined ? { go: String(p.to) } : (s?.exits || [])[+p.i]; if (!e) return 'ไม่พบทางนี้'; const lines = run(room, d, st, e.do, { title: e.b }), err = travel(room, d, st, e.go); if (!err) room.calls = (room.calls || []).filter(c => !String(c.tag || '').startsWith(d.id + '|')); return err || { lines }; },
-        STORY_BEAT(room, p, d, st) { return press(room, d, st, +p.i, p.a); },
+        STORY_BEAT(room, p, d, st) { return press(room, d, st, +p.i, p.a, p.who); },
         STORY_READ(room, p, d, st) { const s = d.scenes.find(x => x.id === st.at); say(room, s.name, fill(d, st, s.read)); st.done['read.' + s.id] = 1; },
         STORY_CLUE(room, p, d, st) { if (!d.clues?.[p.id]) return 'ไม่พบเบาะแส'; if (st.clues.includes(p.id)) st.clues = st.clues.filter(x => x !== p.id); else run(room, d, st, [{ clue: p.id }]); },
         STORY_CLOCK(room, p, d, st) { if (!d.clock) return 'เรื่องนี้ไม่มีตัวนับ'; return { lines: tick(room, d, st, +p.by > 0 ? 1 : -1) }; },
@@ -179,8 +180,8 @@ module.exports = function createStories(S, B, Play) {
             const pool = EVENTS.filter(e => (!p.kind || e.kind === p.kind) && (!p.where || e.where.includes('any') || e.where.includes(p.where)) && e.id !== room.ev?.id && !(room.evs || []).slice(-15).includes(e.id)), d = p.id ? eventOf(p.id) : (pool.length ? pool : EVENTS)[rand((pool.length ? pool : EVENTS).length) - 1]; if (!d) return 'ไม่พบอีเวนต์นี้';
             room.ev = fresh(d.id); for (const [k, list] of Object.entries(d.roll || {})) room.ev.vars[k] = list[rand(list.length) - 1]; room.evs = [...(room.evs || []), d.id].slice(-30); return { id: d.id };
         },
-        EVENT_BEAT(room, p) { const d = room.ev && eventOf(room.ev.id); return d ? press(room, d, room.ev, 0, p.a) : 'อีเวนต์นี้ปิดไปแล้ว'; },
-        EVENT_CLOSE(room) { room.ev = null; },
+        EVENT_BEAT(room, p) { const d = room.ev && eventOf(room.ev.id); return d ? press(room, d, room.ev, 0, p.a, p.who) : 'อีเวนต์นี้ปิดไปแล้ว'; },
+        EVENT_CLOSE(room) { room.ev = null; room.event = null; },
         SHOP_SET(room, p) { const s = p.id === 'own' ? { id: 'own', name: 'ร้านของคุณ', items: [] } : Items.SHOPS.find(x => x.id === p.id); if (!s) return 'ไม่พบร้านนี้'; stockShop(U(room.dm), s, !!p.add); if (p.open) { room.shopOpen = true; room.haggles = {}; sys(room, `🏪 ${s.name} เปิดแล้ว! กดปุ่ม "ร้านค้า" ด้านบนเพื่อเข้าร้าน`, 'gold'); } },
         LOOT_ROLL(room, p) { return { lines: run(room, null, null, [{ loot: ['small', 'chest', 'boss'].includes(p.kind) ? p.kind : 'chest' }]) }; },
     };
@@ -194,7 +195,7 @@ module.exports = function createStories(S, B, Play) {
     // ---------------------------------------------------------------- สิ่งที่ DM และผู้เล่นเห็น
     function beatView(room, d, st, b, i) {
         const key = keyOf(d, st, i), r = st.rolls[key], n = (k) => st.done[`${key}/${k}`] || 0, who = r ? Object.entries(r.who) : [], pass = who.filter(([, q]) => q?.ok).length, need = b.call?.need === 'all' ? who.length : b.call?.need === 'half' ? Math.ceil(who.length / 2) : 1;
-        return { i, t: fill(d, st, b.t || b.name), read: fill(d, st, b.read), tip: fill(d, st, b.tip), said: n('read'), when: b.when, call: b.call && { label: callText(b.call), dc: Math.max(5, b.call.dc + shift(room, d)), used: n('call'), wait: !!r?.wait, pass, of: who.length, win: r && !r.wait && who.length ? pass >= need : null },
+        return { i, t: fill(d, st, b.t || b.name), read: fill(d, st, b.read), tip: fill(d, st, b.tip), said: n('read'), when: b.when, call: b.call && { label: callText(b.call), dc: Math.max(5, b.call.dc + shift(room, d)), used: n('call'), one: b.call.who === 'one', wait: !!r?.wait, pass, of: who.length, win: r && !r.wait && who.length ? pass >= need : null },
             ok: b.ok && { read: fill(d, st, b.ok.read), used: n('ok') }, no: b.no && { read: fill(d, st, b.no.read), used: n('no') }, acts: (b.acts || []).map((a, k) => ({ k, b: fill(d, st, a.b), note: fill(d, st, a.note), read: !!a.read, used: n(k), off: !test(st, a.if), main: !!a.main, fight: a.do?.some(o => o.fight) || undefined })).filter(a => !a.off),
             started: ['read', 'call', 'ok', 'no', ...(b.acts || []).map((_, k) => k)].some(k => n(k)),
             done: !!(n('skip') || (b.acts || []).some((_, k) => n(k)) || (!b.acts?.length && (!b.read || n('read')) && (!b.call || (b.ok || b.no ? n('ok') || n('no') : n('call') && !r?.wait)))) };
@@ -205,7 +206,7 @@ module.exports = function createStories(S, B, Play) {
             const found = st.clues.map(id => ({ id, n: fill(d, st, d.clues[id].n), t: fill(d, st, d.clues[id].t) })), clock = d.clock && (isDM || d.clock.public) ? { n: d.clock.n, at: st.clock, max: d.clock.max, last: isDM ? fill(d, st, d.clock.steps?.[st.clock] || '') : undefined } : null;
             if (!isDM) o.tale = { name: d.name, clues: found, clock, over: !!st.over };
             else {
-                const s = d.scenes.find(x => x.id === st.at), at = home(room) || scene(room), foes = B.on(room, at?.id, () => foesHere(room)), won = foes.length > 0 && foes.every(m => m.down), away = !B.occupied(room, room.scenes.find(x => x.id === st.maps[st.at])), beats = (s?.beats || []).map((b, i) => test(st, b.if) && (b.when !== 'win' || won || st.done[keyOf(d, st, i) + '/read']) ? beatView(room, d, st, b, i) : null).filter(Boolean), hot = (won && beats.find(b => b.when === 'win' && !b.done)) || beats.find(b => !b.done);
+                const s = d.scenes.find(x => x.id === st.at), at = home(room) || scene(room), foes = B.on(room, at?.id, () => foesHere(room)), won = !!st.done['won.' + st.at] || foes.length > 0 && foes.every(m => m.down), away = !B.occupied(room, room.scenes.find(x => x.id === st.maps[st.at])), beats = (s?.beats || []).map((b, i) => test(st, b.if) && (b.when !== 'win' || won || st.done[keyOf(d, st, i) + '/read']) ? beatView(room, d, st, b, i) : null).filter(Boolean), hot = (won && beats.find(b => b.when === 'win' && !b.done)) || beats.find((b, i) => !b.done && !beats.slice(i + 1).some(x => x.done)) || (won ? null : beats.find(b => !b.done));
                 o.tale = { id: d.id, name: d.name, level: d.level, at: st.at, scene: s?.name, read: fill(d, st, s?.read), said: !!st.done['read.' + st.at], tip: fill(d, st, s?.tip), scenes: d.scenes.map(x => ({ id: x.id, name: x.name, seen: st.seen.includes(x.id), opt: !!x.opt })), beats, hot: hot?.i ?? null, away,
                     exits: (s?.exits || []).map((e, i) => ({ i, b: fill(d, st, e.b), note: fill(d, st, e.note), off: !test(st, e.if), end: e.go.startsWith('end:') })).filter(e => !e.off), clock, clues: Object.entries(d.clues || {}).filter(([, c]) => test(st, c.if)).map(([id, c]) => ({ id, n: fill(d, st, c.n), t: fill(d, st, c.t), got: st.clues.includes(id) })),
                     cast: (d.cast || []).map(c => ({ id: c.id, n: c.n, role: c.role, voice: c.voice, secret: fill(d, st, c.secret), img: c.look ? 'art:' + c.look : null, icon: c.icon || 'person', here: room.monsters.some(m => m.cast === c.id && at?.tokens['m:' + m.id]) })), truth: fill(d, st, d.truth), goal: d.goal,

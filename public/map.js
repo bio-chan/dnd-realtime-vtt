@@ -83,10 +83,12 @@ window.BattleMap = (() => {
     return id && M.tokens[id] && !info(id)?.down ? id : null;
   }
   function moveLeft(id) { if (casual() || !ROOM.combat.active || curId() !== id) return 60; const r = ROOM.combat.res || { moved: 0, dash: 0 }; return Math.max(0, M.tokens[id].speed * (1 + r.dash) - r.moved); }
+  // พื้นที่คาถาที่ทำให้ตัวนี้เดินช้า
+  function slowFor(id) { const w = id[0] === 'p' || info(id)?.ally ? 'p' : 'm'; let s = null; for (const z of M.zones || []) if (z.slow && !z.aid && z.by !== id && (!z.foes || z.side !== w)) for (const [x, y] of z.cells) (s = s || new Set()).add(y * M.w + x); return s; }
   function calcReach() {
     const id = canWalk() ? actor() : null; reachInfo = null; if (!id) return; const t = M.tokens[id], solid = new Set(), soft = new Set();
     for (const [o, k] of Object.entries(M.tokens)) if (o !== id && !info(o)?.down) for (const [x, y] of Grid.footprint(k)) (o[0] === id[0] ? soft : solid).add(y * M.w + x);
-    reachInfo = { id, r: Grid.reach(M, { x: t.x, y: t.y, size: t.size }, moveLeft(id), casual() ? {} : { solid, soft }), tint: ROOM.combat.active && !casual(), free: casual() };
+    reachInfo = { id, r: Grid.reach(M, { x: t.x, y: t.y, size: t.size }, moveLeft(id), casual() ? {} : { solid, soft, fly: t.fly, slow: slowFor(id) }), tint: ROOM.combat.active && !casual(), free: casual() };
   }
 
   // ---------------------------------------------------------------- static terrain layer
@@ -304,9 +306,9 @@ window.BattleMap = (() => {
       case 'chest': sfx('chest'); flash(f.x + .5, f.y + .5, 1.5, '#ffe48a', 700); spray(f.x + .5, f.y + .4, 34, ['#ffe48a', '#ffd040', '#fff6cc'], { rise: -3, g: 6, speed: 2.4, life: 1, star: true }); floatText(f.x + .5, f.y + .5, f.text, '#ffd76a', true); return sleep(300);
       case 'level': { const p = P2(f); sfx('win'); shape(1500, (k) => { cx.globalCompositeOperation = 'lighter'; cx.globalAlpha = Math.sin(k * Math.PI) * .6; const g = cx.createLinearGradient(0, p.y - 4, 0, p.y + .5); g.addColorStop(0, 'rgba(255,215,106,0)'); g.addColorStop(1, '#ffd76a'); cx.fillStyle = g; cx.fillRect(p.x - .5, p.y - 4, 1, 4.5); }); spray(p.x, p.y, 50, FX.holy, { rise: -2.4, life: 1.5, star: true, spread: .9 }); floatText(p.x, p.y, 'เลเวลอัป!', '#ffd76a', true); return sleep(500); }
       case 'combat': sfx('drums'); banner('เริ่มการต่อสู้!', 'bad'); return sleep(900);
-      case 'victory': sfx('win'); banner('ชัยชนะ!', 'gold'); for (let i = 0; i < 40; i++) setTimeout(() => { const v = view(); spray(v.x0 + Math.random() * (v.x1 - v.x0), v.y0 + .5, 2, ['#ffd76a', '#8cc276', '#ff9a80', '#8fc0dd'], { glow: false, g: 1.6, speed: 1.4, life: 2.4, r: .1, star: true }); }, i * 30); return;
+      case 'victory': sfx('win'); setTimeout(() => banner('ชัยชนะ!', 'gold'), 1100); for (let i = 0; i < 40; i++) setTimeout(() => { const v = view(); spray(v.x0 + Math.random() * (v.x1 - v.x0), v.y0 + .5, 2, ['#ffd76a', '#8cc276', '#ff9a80', '#8fc0dd'], { glow: false, g: 1.6, speed: 1.4, life: 2.4, r: .1, star: true }); }, i * 30); return;
       case 'scene': banner(f.name, 'gold'); return;
-      case 'turn': { const me = f.id === mine(); if (M.tokens[f.id]) follow([M.tokens[f.id].x, M.tokens[f.id].y]); if (me) sfx('turn'); if (me || f.id[0] === 'm') banner(me ? 'ตาของคุณ' : `ตาของ ${f.name}`, me ? 'good' : 'bad', !me); return sleep(me ? 500 : 250); }
+      case 'turn': { const me = f.id === mine(); if (M.tokens[f.id]) follow([M.tokens[f.id].x, M.tokens[f.id].y]); if (me) sfx('turn'); if (me || f.id[0] === 'm') banner(me ? 'ตาของคุณ!' : f.name === '???' ? 'มีบางอย่างขยับในความมืด' : `ตาของ ${f.name}`, me ? 'good' : 'bad', !me); return sleep(me ? 500 : 250); }
     }
   }
   function land(d, x, y, dur) { const x0 = d.x, y0 = d.y, h0 = d.hop || 0, to = d.to = { x, y }; return anim(REDUCED.matches ? 20 : dur, p => { if (d.to !== to) return; if (p >= 1) d.to = null; const e = 1 - (1 - p) ** 3; d.x = x0 + (x - x0) * e; d.y = y0 + (y - y0) * e; d.hop = h0 * (1 - e); d.tilt = 0; if (p >= 1) sfx('step'); }); }
@@ -360,12 +362,25 @@ window.BattleMap = (() => {
     }
     // grid
     if (M.lines && cam.z > 14) { cx.strokeStyle = M.bg ? 'rgba(8,14,10,.34)' : 'rgba(8,14,10,.2)'; cx.lineWidth = 1 / cam.z; cx.beginPath(); for (let x = X0; x <= X1; x++) { cx.moveTo(x, Y0); cx.lineTo(x, Y1); } for (let y = Y0; y <= Y1; y++) { cx.moveTo(X0, y); cx.lineTo(X1, y); } cx.stroke(); }
-    drawProps(); drawOverlays(T);
+    drawZones(T, dt); drawProps(); drawOverlays(T);
     for (const k of M.traps) { cx.globalAlpha = .9; cx.strokeStyle = '#ff7d5c'; cx.lineWidth = .06; cx.strokeRect(k.x + .16, k.y + .16, .68, .68); cx.fillStyle = 'rgba(199,60,40,.35)'; cx.fillRect(k.x + .16, k.y + .16, .68, .68); glyph(cx, 'wolf-trap', k.x + .5, k.y + .5, .5, '#ffe0d6'); cx.globalAlpha = 1; }
     if (ROOM.isDM && M.spawn) { cx.strokeStyle = 'rgba(140,194,118,.8)'; cx.setLineDash([.12, .1]); cx.lineWidth = .05; cx.beginPath(); cx.arc(M.spawn.x + .5, M.spawn.y + .5, .4, 0, 7); cx.stroke(); cx.setLineDash([]); }
     liveDrag(); const ids = [...disp.keys()].filter(id => M.tokens[id] || running).sort((a, b) => (D(b).down - D(a).down) || (held(a) - held(b)) || D(a).y - D(b).y); for (const id of ids) drawToken(id, T);
-    stepParts(dt); drawShapes(false); lighting(lights, T, v); if (M.fog || !ROOM.isDM) drawFog(dt); drawShapes(true); drawThings(); drawTop(T); ambience(dt, v);
+    stepParts(dt); drawShapes(false); lighting(lights, T, v); if (M.fog || !ROOM.isDM) drawFog(dt); drawShapes(true); drawThings(); drawSky(T, v); drawTop(T); ambience(dt, v);
   }
+  // พื้นที่คาถาที่ค้างอยู่: สีตามธาตุ หมอกเป็นปุย กำแพงเป็นก้อน ชื่ออยู่กลางวง
+  const ZC = { fire: '255,122,40', ice: '120,200,255', lightning: '255,226,90', holy: '255,226,140', necro: '150,90,200', arcane: '190,130,255', poison: '130,200,60', nature: '110,180,70', slash: '225,225,215', arrow: '225,205,160', heal: '110,220,130', thunder: '150,170,255' };
+  function drawZones(T, dt) {
+    for (const z of M.zones || []) {
+      if (!z.cells.length) continue; const c = ZC[z.fx] || ZC.arcane, set = new Set(z.cells.map(([x, y]) => y * M.w + x));
+      if (z.solid) for (const [x, y] of z.cells) { cx.fillStyle = 'rgba(20,24,22,.85)'; cx.fillRect(x, y, 1, 1); cx.fillStyle = `rgba(${c},.75)`; cx.fillRect(x + .06, y + .06, .88, .8); cx.fillStyle = 'rgba(255,255,255,.22)'; cx.fillRect(x + .06, y + .06, .88, .16); }
+      else { fillCells(z.cells, `rgba(${c},${(z.fog ? .16 : .24) + Math.sin(T * 2 + z.cells[0][0]) * .035})`); if (z.slow) { cx.strokeStyle = `rgba(${c},.55)`; cx.lineWidth = .05; cx.beginPath(); for (const [x, y] of z.cells) { const a = hash(x, y, 5) * .4; cx.moveTo(x + .2, y + .75 - a); cx.lineTo(x + .4, y + .5 - a * .4); cx.lineTo(x + .55, y + .78 - a); } cx.stroke(); } }
+      if (z.fog) for (const [x, y] of z.cells) { const a = hash(x, y, 9), r = .62 + .1 * Math.sin(T * .8 + a * 9); cx.fillStyle = `rgba(214,222,220,${.3 + a * .1})`; cx.beginPath(); cx.arc(x + .5 + Math.sin(T * .3 + a * 7) * .16, y + .5, r, 0, 7); cx.fill(); }
+      if (!z.fog && !z.solid && FX[z.fx] && Math.random() < dt / 160) { const [x, y] = z.cells[Math.random() * z.cells.length | 0]; spray(x + .5, y + .6, 2, FX[z.fx], { rise: -1.4, g: .4, life: .8 }); }
+      outline(set, `rgba(${c},.85)`);
+    }
+  }
+  function zoneNames() { for (const z of M.zones || []) { if (!z.cells.length || cam.z < 15) continue; const xs = z.cells.map(c => c[0]), ys = z.cells.map(c => c[1]), x = (Math.min(...xs) + Math.max(...xs) + 1) / 2, y = Math.min(...ys); label(x, y - .08, z.left ? `${z.n} อีก ${z.left} รอบ` : z.n); } }
   function drawProps() {
     for (const p of M.props || []) {
       const cxx = p.x + p.s / 2, cy = p.y + p.s / 2; cx.globalAlpha = p.hide ? .45 : 1;
@@ -380,6 +395,16 @@ window.BattleMap = (() => {
   function stepParts(dt) {
     const k = dt / 1000; cx.save();
     for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]; p.t += k; if (p.t >= p.life) { parts.splice(i, 1); continue; } p.vx *= 1 - p.drag * k; p.vy = p.vy * (1 - p.drag * k) + p.g * k; p.x += p.vx * k; p.y += p.vy * k; const f = 1 - p.t / p.life, r = p.r * (p.glow ? f : .6 + (1 - f) * .8); cx.globalCompositeOperation = p.glow ? 'lighter' : 'source-over'; cx.globalAlpha = f * (p.glow ? .9 : .6); cx.fillStyle = p.c; if (p.star) { cx.beginPath(); cx.moveTo(p.x, p.y - r * 1.6); cx.lineTo(p.x + r * .5, p.y); cx.lineTo(p.x, p.y + r * 1.6); cx.lineTo(p.x - r * .5, p.y); cx.fill(); } else { cx.beginPath(); cx.arc(p.x, p.y, r, 0, 7); cx.fill(); } }
+    cx.restore();
+  }
+  // อากาศ: ฝน หิมะ ลม หมอก วาดทับแมพเฉพาะส่วนที่เห็นบนจอ ไม่ใช้อนุภาคที่ต้องจำ เครื่องช้าก็ลื่น
+  function drawSky(T, v) {
+    const s = M.sky; if (!s) return; const x0 = Math.max(0, v.x0), y0 = Math.max(0, v.y0), x1 = Math.min(M.w, v.x1), y1 = Math.min(M.h, v.y1), w = x1 - x0, hh = y1 - y0; if (w <= 0 || hh <= 0) return; const t = REDUCED.matches ? 0 : T, n = Math.min(220, w * hh * (s === 'rain' ? 1.1 : .7) | 0);
+    cx.save(); cx.beginPath(); cx.rect(x0, y0, w, hh); cx.clip();
+    if (s === 'rain') { cx.fillStyle = 'rgba(30,50,75,.2)'; cx.fillRect(x0, y0, w, hh); cx.strokeStyle = 'rgba(205,225,240,.5)'; cx.lineWidth = .03; cx.beginPath(); for (let i = 0; i < n; i++) { const y = y0 + (hash(i, 3, 1) * hh + t * 14) % hh, x = x0 + (hash(i, 7, 2) * w + w - (t * 2.4) % w) % w; cx.moveTo(x, y); cx.lineTo(x - .09, y + .5); } cx.stroke(); }
+    else if (s === 'snow') { cx.fillStyle = 'rgba(225,238,246,.22)'; cx.fillRect(x0, y0, w, hh); cx.fillStyle = 'rgba(255,255,255,.9)'; cx.beginPath(); for (let i = 0; i < n; i++) { const y = y0 + (hash(i, 3, 1) * hh + t * (.7 + hash(i, 1, 4) * .6)) % hh, x = x0 + (hash(i, 7, 2) * w + Math.sin(t + i) * .4 + w) % w, r = .04 + hash(i, 5, 5) * .04; cx.moveTo(x + r, y); cx.arc(x, y, r, 0, 7); } cx.fill(); }
+    else if (s === 'wind') { cx.strokeStyle = 'rgba(240,244,236,.4)'; cx.lineWidth = .035; cx.beginPath(); for (let i = 0; i < n / 5; i++) { const x = x0 + (hash(i, 7, 2) * w + t * (6 + hash(i, 1, 4) * 5)) % w, y = y0 + hash(i, 3, 1) * hh, l = .8 + hash(i, 5, 5) * 1.4; cx.moveTo(x, y); cx.quadraticCurveTo(x + l / 2, y - .16, x + l, y); } cx.stroke(); }
+    else { cx.fillStyle = 'rgba(214,222,222,.26)'; cx.fillRect(x0, y0, w, hh); for (let i = 0; i < 14; i++) { const x = x0 + (hash(i, 7, 2) * (w + 8) + t * .35) % (w + 8) - 4, y = y0 + hash(i, 3, 1) * hh, g = cx.createRadialGradient(x, y, 0, x, y, 4); g.addColorStop(0, 'rgba(226,232,232,.34)'); g.addColorStop(1, 'rgba(226,232,232,0)'); cx.fillStyle = g; cx.fillRect(x - 4, y - 4, 8, 8); } }
     cx.restore();
   }
   function ambience(dt, v) {
@@ -437,14 +462,14 @@ window.BattleMap = (() => {
     cx.restore();
   }
   // HP, ชื่อ, สถานะ วาดเหนือหมอกและแสงเพื่อให้อ่านออกเสมอ
-  function drawTop(T) {
-    const arm = mode && targets(); cx.save(); cx.textBaseline = 'alphabetic';
+  function drawTop(T) { zoneNames();
+    const reach = !mode && hooks.easy?.() || 0, arm = mode ? targets() : reach ? foesNear(reach) : null; cx.save(); cx.textBaseline = 'alphabetic';
     for (const id of disp.keys()) {
       const d = D(id), i = info(id), t = M.tokens[id]; if (!i || !t || d.scale < .5) continue; const r = t.size * .42, x = d.x + t.size / 2 + (d.ox || 0), y = d.y + t.size / 2 - (d.hop || 0); cx.globalAlpha = t.hidden ? .5 : 1;
       if (!d.down) { if (typeof i.hp === 'number') { const goal = d.hpT ?? i.hp; d.hp = d.hp == null ? goal : d.hp + (goal - d.hp) * .14; const w = r * 1.7, hh = .1, k = Math.max(0, d.hp / i.maxHp); cx.fillStyle = 'rgba(8,14,10,.88)'; cx.fillRect(x - w / 2 - .03, y + r - .02, w + .06, hh + .06); cx.fillStyle = i.ally ? '#7db4dc' : i.foe ? '#d9644c' : k > .5 ? '#86c96c' : k > .25 ? '#e0b34c' : '#d9644c'; cx.fillRect(x - w / 2, y + r + .01, w * Math.min(1, k), hh); }
         const st = STATUS_ICON.filter(([re]) => i.statuses.some(s => re.test(s))).slice(0, 4); if (ROOM.combat.dodge?.[id]) st.unshift([0, 'dodging']); st.forEach(([, e], k) => { const X = x + r * .85, Y = y - r * .7 + k * .34; cx.fillStyle = '#f5f6f3'; cx.beginPath(); cx.arc(X, Y, .17, 0, 7); cx.fill(); glyph(cx, e, X, Y, .25, '#1b221e'); }); }
       if (selected === id || multi.has(id)) { cx.strokeStyle = multi.has(id) ? '#f0b51e' : '#f4f0dc'; cx.lineWidth = multi.has(id) ? .08 : .05; cx.beginPath(); cx.arc(x, y, r + .06, 0, 7); cx.stroke(); }
-      if (arm?.has(id)) { const c = mode.friendly ? '#a8f08c' : '#ff7d5c', R = r + .1 + Math.sin(T * 5) * .03; cx.strokeStyle = c; cx.lineWidth = .07; for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4; cx.beginPath(); cx.arc(x, y, R, a - .32, a + .32); cx.stroke(); } }
+      if (arm?.has(id)) { const c = mode?.friendly ? '#a8f08c' : '#ff7d5c', R = r + .1 + Math.sin(T * 5) * .03; cx.strokeStyle = c; cx.lineWidth = .07; for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4; cx.beginPath(); cx.arc(x, y, R, a - .32, a + .32); cx.stroke(); } }
       const hot = hover && hover.id === id; if (hot || id === selected || cam.z >= 50) { const fs = Math.min(.3, 13 / cam.z); cx.font = `600 ${fs}px ${FONT}`; cx.textAlign = 'center'; const w = cx.measureText(i.name).width + fs * .8, yy = y + r + (d.down ? .02 : .13); cx.fillStyle = i.foe ? 'rgba(29,26,25,.92)' : 'rgba(246,247,243,.94)'; cx.fillRect(x - w / 2, yy, w, fs * 1.45); cx.fillStyle = i.foe ? '#f2eee1' : '#1b221e'; cx.fillText(i.name, x, yy + fs * 1.06); }
     }
     cx.restore();
@@ -455,9 +480,11 @@ window.BattleMap = (() => {
   function outline(set, c) { cx.strokeStyle = c; cx.lineWidth = .06; cx.beginPath(); for (const k of set) { const x = k % M.w, y = (k - x) / M.w; if (!set.has(k - M.w)) { cx.moveTo(x, y); cx.lineTo(x + 1, y); } if (!set.has(k + M.w)) { cx.moveTo(x, y + 1); cx.lineTo(x + 1, y + 1); } if (x === 0 || !set.has(k - 1)) { cx.moveTo(x, y); cx.lineTo(x, y + 1); } if (x === M.w - 1 || !set.has(k + 1)) { cx.moveTo(x + 1, y); cx.lineTo(x + 1, y + 1); } } cx.stroke(); }
   function label(x, y, text, bad) { const fs = Math.max(.24, 14 / cam.z); cx.font = `600 ${fs}px ${FONT}`; cx.textAlign = 'center'; const w = cx.measureText(text).width + fs; cx.fillStyle = bad ? '#8f2115' : '#1b221e'; cx.fillRect(x - w / 2, y - fs * 1.1, w, fs * 1.6); cx.fillStyle = '#ffffff'; cx.fillText(text, x, y); }
   function aimArea() { if (!mode?.spell?.shape || !hover) return null; const f = M.tokens[mode.from]; return f && Grid.area(M, { shape: mode.spell.shape, size: Math.max(1, Math.round(mode.spell.size / 5)) }, f, hover); }
-  const inRange = (id) => { const f = M.tokens[mode.from]; return f && Grid.dist(f, M.tokens[id]) * 5 <= mode.range * (mode.k === 'attack' && mode.range > 10 ? 3 : 1); };
+  // ตาเราและยังไม่ได้หยิบการ์ด: วงศัตรูที่แตะแล้วตีได้เลย
+  const foesNear = (range) => { const f = M.tokens[mine()], s = new Set(); if (f) for (const [id, t] of Object.entries(M.tokens)) if (id[0] === 'm' && info(id)?.foe && !info(id).ally && !info(id).down && (casual() || Grid.dist(f, t) * 5 <= range)) s.add(id); return s; };
+  const inRange = (id) => { if (casual()) return true; const f = M.tokens[mode.from]; return f && Grid.dist(f, M.tokens[id]) * 5 <= mode.range * (mode.k === 'attack' && mode.range > 10 ? 3 : 1); };
   function targets() {
-    if (!mode || !['attack', 'spell'].includes(mode.k) || mode.spell?.kind === 'teleport') return null; const s = new Set(), side = mode.from[0];
+    if (!mode || !['attack', 'spell'].includes(mode.k) || ['teleport', 'summon'].includes(mode.spell?.kind)) return null; const s = new Set(), side = mode.from[0];
     if (mode.spell?.shape) { const a = aimArea(); if (a) { const k = new Set(a.map(([x, y]) => y * M.w + x)); for (const [id, t] of Object.entries(M.tokens)) if (!info(id)?.down && (!mode.friendly || id[0] === side) && !(mode.spell.shape === 'self' && !mode.friendly && id[0] === side) && Grid.footprint(t).some(([x, y]) => k.has(y * M.w + x))) s.add(id); } return s; }
     for (const id of Object.keys(M.tokens)) { const i = info(id); if (!i || (i.down && (i.foe || !mode.friendly)) || (id[0] === side) !== !!mode.friendly) continue; if (inRange(id)) s.add(id); } return s;
   }
@@ -465,9 +492,9 @@ window.BattleMap = (() => {
     cx.save(); const hv = hover;
     if (mode && ['attack', 'spell'].includes(mode.k) && M.tokens[mode.from]) {
       const f = M.tokens[mode.from], col = mode.friendly ? '168,240,140' : '255,125,92';
-      if (mode.range > 0 && mode.range <= 90) { const R = mode.range / 5, set = new Set(); for (let y = f.y - R; y < f.y + f.size + R; y++) for (let x = f.x - R; x < f.x + f.size + R; x++) if (Grid.inside(M, x, y) && !Grid.opaque(M, x, y)) set.add(y * M.w + x); fillCells([...set].map(k => [k % M.w, k / M.w | 0]), `rgba(${col},.09)`); outline(set, `rgba(${col},.5)`); }
+      if (!casual() && mode.range > 0 && mode.range <= 90) { const R = mode.range / 5, set = new Set(); for (let y = f.y - R; y < f.y + f.size + R; y++) for (let x = f.x - R; x < f.x + f.size + R; x++) if (Grid.inside(M, x, y) && !Grid.opaque(M, x, y)) set.add(y * M.w + x); fillCells([...set].map(k => [k % M.w, k / M.w | 0]), `rgba(${col},.09)`); outline(set, `rgba(${col},.5)`); }
       const a = aimArea(); if (a) { fillCells(a, `rgba(${col},${.32 + Math.sin(T * 5) * .06})`); outline(new Set(a.map(([x, y]) => y * M.w + x)), `rgba(${col},.95)`); }
-      if (hv && !mode.spell?.shape) { const far = Grid.dist(f, hv.id ? M.tokens[hv.id] : hv) * 5; cx.setLineDash([.18, .12]); cx.strokeStyle = `rgba(${col},.8)`; cx.lineWidth = .05; cx.beginPath(); cx.moveTo(f.x + f.size / 2, f.y + f.size / 2); cx.lineTo(hv.x + .5, hv.y + .5); cx.stroke(); cx.setLineDash([]); hv.note = `${far} ฟุต${far > mode.range ? (mode.k === 'attack' && mode.range > 10 && far <= mode.range * 3 ? ' ไกลเกินระยะปกติ (เสียเปรียบ)' : ' ไกลเกินไป') : ''}`; if (mode.spell?.kind === 'teleport') fillCells([[hv.x, hv.y]], far <= mode.range && Grid.walkable(M, hv.x, hv.y) ? 'rgba(200,140,255,.5)' : 'rgba(199,60,40,.4)'); }
+      if (hv && !mode.spell?.shape) { const far = Grid.dist(f, hv.id ? M.tokens[hv.id] : hv) * 5; cx.setLineDash([.18, .12]); cx.strokeStyle = `rgba(${col},.8)`; cx.lineWidth = .05; cx.beginPath(); cx.moveTo(f.x + f.size / 2, f.y + f.size / 2); cx.lineTo(hv.x + .5, hv.y + .5); cx.stroke(); cx.setLineDash([]); if (!casual()) hv.note = `${far} ฟุต${far > mode.range ? (mode.k === 'attack' && mode.range > 10 && far <= mode.range * 3 ? ' ไกลเกินระยะปกติ (เสียเปรียบ)' : ' ไกลเกินไป') : ''}`; if (['teleport', 'summon'].includes(mode.spell?.kind)) fillCells([[hv.x, hv.y]], (casual() || far <= mode.range) && Grid.walkable(M, hv.x, hv.y) ? 'rgba(200,140,255,.5)' : 'rgba(199,60,40,.4)'); }
     } else if (reachInfo && !running && !reachInfo.free && !(drag?.go && ROOM.isDM) && (!mode || mode.k === 'move')) {
       const { id, r, tint } = reachInfo, t = M.tokens[id]; if (t && tint) { const s = new Set([...r.stops, t.y * M.w + t.x]); fillCells([...r.stops].map(k => [k % M.w, k / M.w | 0]), 'rgba(140,210,120,.17)'); outline(s, 'rgba(168,240,140,.62)'); }
       if (t && hv && !hv.id && r.stops.has(hv.y * M.w + hv.x)) {
@@ -571,7 +598,7 @@ window.BattleMap = (() => {
       case 'attack': case 'spell': return aimAt(id, x, y); default: return;
     }
     if (edit) { const p = !id && propAt(x, y); selected = id || null; propSel = p?.id || null; return hooks.edit?.(selected, propSel); }
-    if (id) { const a = actor(); if (a && a !== id && ROOM.combat.active && curId() === a && a[0] !== id[0] && !info(id).down) return hooks.quickAttack?.(id); touch = null; selected = selected === id ? null : id; calcReach(); hooks.select(selected); return; }
+    if (id) { const a = actor(); if (a && a !== id && ROOM.combat.active && curId() === a && a[0] !== id[0] && !info(id).down && !(info(id).ally && !ROOM.isDM)) return hooks.quickAttack?.(id); touch = null; selected = selected === id ? null : id; calcReach(); hooks.select(selected); return; }
     const th = thingAt(c); if (th && (th.u.prop || asking())) { touch = same(th.u, touch) ? null : th.u; selected = null; return hooks.touch?.(touch); } if (touch) { touch = null; hooks.touch?.(null); if (ROOM.isDM) return; }
     const dr = doorNear(c); if (dr) return useDoor(dr); const t = Grid.at(M, x, y); if ('+X/C'.includes(t)) return useTile(x, y); const a = canWalk() ? actor() : null; if (a && (casual() ? !Grid.opaque(M, x, y) : reachInfo?.r.stops.has(y * M.w + x))) return walkTo(x, y);
     if (selected) { selected = null; calcReach(); hooks.select(null); } else if (a && ROOM.combat.active && Grid.walkable(M, x, y)) toast(`ไกลเกินไป เดินได้อีก ${moveLeft(a) * 5} ฟุต`, 'bad');
@@ -584,8 +611,8 @@ window.BattleMap = (() => {
     if (ROOM.isDM) return act('INTERACT', { x, y }); const t = M.tokens[mine()]; if (!t) return; if (Grid.dist(t, { x, y }) > 1) { let best = null; if (reachInfo) for (const [dx, dy] of Grid.DIRS) { const k = (y + dy) * M.w + x + dx; if (reachInfo.r.stops.has(k) && (!best || reachInfo.r.cost.get(k) < best.c)) best = { c: reachInfo.r.cost.get(k), x: x + dx, y: y + dy }; } if (!best) return toast('เดินไปไม่ถึง', 'bad'); if (!await act('MOVE', best)) return; } act('INTERACT', { x, y });
   }
   async function aimAt(id, x, y) {
-    const m = mode; if (m.k === 'attack') { if (!id || (id[0] === m.from[0])) return toast('คลิกที่เป้าหมาย', 'bad'); if (await m.go(id)) setMode(null); return; }
-    const sp = m.spell; if (!sp.shape && sp.kind !== 'teleport' && !id) return toast(m.friendly ? 'คลิกที่เพื่อน' : 'คลิกที่ศัตรู', 'bad'); if (await act('CAST', { spell: sp.id, target: id || undefined, x, y, up: m.up || undefined })) setMode(null);
+    const m = mode; if (m.k === 'attack') { if (!id || (id[0] === m.from[0])) return toast(`${TAP()}ศัตรูที่จะโจมตี`, 'bad'); if (await m.go(id)) setMode(null); return; }
+    const sp = m.spell; if (!sp.shape && !['teleport', 'summon'].includes(sp.kind) && !id) return toast(`${TAP()}${m.friendly ? 'เพื่อน' : 'ศัตรู'}ที่จะใช้ท่านี้`, 'bad'); if (await act('CAST', { spell: sp.id, target: id || undefined, x, y, up: m.up || undefined })) setMode(null);
   }
   addEventListener('keydown', e => {
     if (!M || !wrap.offsetParent || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || !document.getElementById('modal').classList.contains('hidden') || !document.getElementById('shop-page').classList.contains('hidden') || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -595,11 +622,12 @@ window.BattleMap = (() => {
   // กดรัวได้ ทุกก้าวเข้าคิวแล้วเดินต่อกันไป ถ้าชนอะไรก็หยุดทั้งคิว
   const steps = []; let walking = false;
   async function walkKeys() { if (walking) return; walking = true; while (steps.length) { if (running || drag?.go) { await sleep(16); continue; } const v = steps.shift(), a = actor(), t = M?.tokens[a], k = casual() ? .5 : 1; if (!t || !await act('MOVE', { id: a, x: (casual() ? PX(t) : t.x) + v[0] * k, y: (casual() ? PY(t) : t.y) + v[1] * k })) steps.length = 0; } walking = false; }
-  function setMode(m) { mode = m; if (m) picking = false; if (m?.spell) m.friendly = ['heal', 'buff'].includes(m.spell.kind); hooks.mode(mode); }
+  function setMode(m) { mode = m; if (m) picking = false; if (m?.spell) m.friendly = ['heal', 'buff'].includes(m.spell.kind) || !!m.spell.aid; hooks.mode(mode); }
 
   // ---------------------------------------------------------------- lifecycle
   let fitted = false;
-  function resize() { const r = wrap.getBoundingClientRect(); W = r.width; H = r.height; DPR = Math.min(2, devicePixelRatio || 1); cv.width = Math.max(1, W * DPR); cv.height = Math.max(1, H * DPR); if (M && fitted) { fit(); cam.x = cam.tx; cam.y = cam.ty; } else clampCam(); }
+  // กระดานข้างล่างสูงขึ้นหรือเตี้ยลง: ภาพบนแมพไม่กระโดด และถ้าตัวเราโดนบังค่อยเลื่อนตาม
+  function resize() { const r = wrap.getBoundingClientRect(), dh = H ? r.height - H : 0; W = r.width; H = r.height; if (dh && !fitted) { cam.y += dh / 2 / cam.z; if (cam.tx !== null) cam.ty += dh / 2 / cam.z; } DPR = Math.min(2, devicePixelRatio || 1); cv.width = Math.max(1, W * DPR); cv.height = Math.max(1, H * DPR); if (M && fitted) { fit(); cam.x = cam.tx; cam.y = cam.ty; } else { clampCam(); const me = M && !edit && !ROOM.isDM && M.tokens[mine()]; if (me && cam.tx == null) { const v = view(); if (PX(me) < v.x0 || PX(me) + 1 > v.x1 || PY(me) < v.y0 || PY(me) + 1.2 > v.y1) center(); } } }
   new ResizeObserver(resize).observe(wrap);
   function update() {
     const fresh = ROOM.code + ROOM.map.id !== mapId; M = ROOM.map; if (!W) resize();
@@ -616,7 +644,7 @@ window.BattleMap = (() => {
   function paintAt(g, i, x, y, cell) { g.save(); g.translate(x, y); g.scale(cell, cell); paintStand(g, i, 1); g.restore(); }
   function preview(c, i, o = {}) { const g = c.getContext('2d'), k = devicePixelRatio || 1, w = c.clientWidth * k, hh = c.clientHeight * k; if (!w) return; c.width = w; c.height = hh; const z = Math.min(w, hh) / (i.look?.style === 'stand' ? 2.25 * Math.max(1, (i.look.scale || 1) * .85) : 1.25); g.setTransform(z, 0, 0, z, w / 2, hh * (i.look?.style === 'stand' ? .77 : .5)); (i.look?.style === 'stand' ? paintStand : paintCoin)(g, i, 1, o); }
   const over = (e) => { const r = cv.getBoundingClientRect(), w = toWorld(e.clientX - r.left, e.clientY - r.top); return M && Grid.inside(M, w.x | 0, w.y | 0) ? { ...w, id: tokenAt(w.x, w.y) } : null; };
-  return { preview, paintAt, info, get picture() { return stat; }, get dragging() { return !!drag?.go; }, clearMulti() { multi.clear(); picking = false; hooks.multi?.(0); }, get picking() { return picking; }, set picking(v) { picking = v; if (v) { mode = null; selected = null; hooks.select(null); } else multi.clear(); hooks.multi?.(multi.size); }, over, ready: (id) => !!sprite(id), set fileOver(v) { fileOver = v; }, get multi() { return [...multi]; }, PROP_C, get edit() { return edit; }, set edit(v) { edit = v; selected = propSel = touch = null; mode = null; if (M) calcReach(); }, get prop() { return propSel; }, set prop(v) { propSel = v; }, pick(id) { selected = id; if (id) touch = null; calcReach(); }, update, reset, setMode, zoom, center, fit, hooks, targetToken: (id) => aimAt(id), get mode() { return mode; }, get selected() { return selected; }, get touch() { return touch; }, set touch(u) { touch = u; if (u) selected = null; }, thing: () => { const t = touch && things.find(q => same(q.u, touch)); return t || (touch?.prop ? { u: touch, k: 'prop' } : null); }, near(max = 4) { const t = M?.tokens[mine()]; return t ? things.map(q => ({ ...q, d: Math.hypot(q.cx - PX(t) - .5, q.cy - PY(t) - .5) })).filter(q => q.d <= 7).sort((a, b) => a.d - b.d).slice(0, max) : []; },
+  return { preview, paintAt, info, banner, get picture() { return stat; }, get dragging() { return !!drag?.go; }, clearMulti() { multi.clear(); picking = false; hooks.multi?.(0); }, get picking() { return picking; }, set picking(v) { picking = v; if (v) { mode = null; selected = null; hooks.select(null); } else multi.clear(); hooks.multi?.(multi.size); }, over, ready: (id) => !!sprite(id), set fileOver(v) { fileOver = v; }, get multi() { return [...multi]; }, PROP_C, get edit() { return edit; }, set edit(v) { edit = v; selected = propSel = touch = null; mode = null; if (M) calcReach(); }, get prop() { return propSel; }, set prop(v) { propSel = v; }, pick(id) { selected = id; if (id) touch = null; calcReach(); }, update, reset, setMode, zoom, center, fit, hooks, targetToken: (id) => aimAt(id), get mode() { return mode; }, get selected() { return selected; }, get touch() { return touch; }, set touch(u) { touch = u; if (u) selected = null; }, thing: () => { const t = touch && things.find(q => same(q.u, touch)); return t || (touch?.prop ? { u: touch, k: 'prop' } : null); }, near(max = 4) { const t = M?.tokens[mine()]; return t ? things.map(q => ({ ...q, d: Math.hypot(q.cx - PX(t) - .5, q.cy - PY(t) - .5) })).filter(q => q.d <= 7).sort((a, b) => a.d - b.d).slice(0, max) : []; },
     touchPos() { const t = things.find(q => same(q.u, touch)) || (() => { const p = (M?.props || []).find(q => q.id === touch?.prop); return p && { cx: p.x + p.s / 2, cy: p.y + p.s / 2, r: p.s / 2 }; })(); return t ? { x: W / 2 + (t.cx - cam.x) * cam.z, y: H / 2 + (t.cy - cam.y) * cam.z, r: t.r * cam.z, w: W, h: H } : null; },
     canGo(u) { const p = u?.prop ? M.props.find(q => q.id === u.prop) : u; return !!p && canWalk() && !!actor() && !ROOM.lockMove && (casual() ? !Grid.opaque(M, Math.floor(p.x), Math.floor(p.y)) : !!reachInfo?.r.stops.has(Math.floor(p.y) * M.w + Math.floor(p.x))); }, goTo(u) { const p = u?.prop ? M.props.find(q => q.id === u.prop) : u; if (p) act('MOVE', { id: actor() || undefined, x: Math.floor(p.x), y: Math.floor(p.y) }); }, get cam() { return { x: Math.round(cam.x), y: Math.round(cam.y), z: cam.z }; }, tokenPos(id) { const t = M?.tokens[id], d = D(id); return t && d ? { x: W / 2 + (d.x + t.size / 2 - cam.x) * cam.z, y: H / 2 + (d.y + t.size / 2 - cam.y) * cam.z, r: t.size * cam.z / 2, w: W, h: H } : null; }, screenOf(x, y) { return [W / 2 + (x + .5 - cam.x) * cam.z, H / 2 + (y + .5 - cam.y) * cam.z]; }, moveLeft: () => { const a = actor(); return a ? moveLeft(a) : 0; }, targets };
 })();

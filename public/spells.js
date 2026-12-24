@@ -5,7 +5,8 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Spells = api;
 })(typeof self !== 'undefined' ? self : this, function () {
-  const KINDS = { attack: 'ทอยโจมตี', save: 'ศัตรูทอยป้องกัน', auto: 'โดนแน่นอน', heal: 'รักษา', buff: 'เสริมพลัง', teleport: 'เคลื่อนย้าย', free: 'อย่างอื่น (DM ตัดสิน)' };
+  const NODE = typeof module !== 'undefined' && !!module.exports;
+  const KINDS = { attack: 'ทอยโจมตี', save: 'ศัตรูทอยป้องกัน', auto: 'โดนแน่นอน', heal: 'รักษา', buff: 'เสริมพลัง', teleport: 'เคลื่อนย้าย', zone: 'พื้นที่ค้างบนแมพ', summon: 'เรียกผู้ช่วย', react: 'สวนกลับอัตโนมัติ', free: 'อย่างอื่น (DM ตัดสิน)' };
   const SHAPES = { '': 'เป้าหมายเดียว', circle: 'วงกลม', cone: 'กรวย', line: 'เส้นตรง', self: 'รอบตัว' };
   const FX = { fire: 'ไฟ', ice: 'น้ำแข็ง', lightning: 'สายฟ้า', holy: 'แสงศักดิ์สิทธิ์', necro: 'ความมืด', arcane: 'เวทบริสุทธิ์', poison: 'พิษ', nature: 'ธรรมชาติ', thunder: 'คลื่นเสียง', heal: 'รักษา', slash: 'ฟัน', arrow: 'ลูกธนู' };
   const s = (id, n, en, icon, classes, lvl, cost, kind, range, fx, o, desc) => ({ id, n, en, icon, classes: classes.split(' '), lvl, cost, kind, range, fx, shape: '', size: 0, dmg: '', save: '', half: false, status: '', rounds: 0, push: 0, drain: false, desc, ...o });
@@ -34,18 +35,18 @@
     s('burninghands', 'ฝ่ามือเพลิง', 'Burning Hands', '🔥', 'wizard sorcerer', 1, 2, 'save', 0, 'fire', { shape: 'cone', size: 15, dmg: '3d6', save: 'DEX', half: true, up: '1d6' }, 'พ่นไฟเป็นรูปกรวย'),
     s('thunderwave', 'คลื่นอัสนี', 'Thunderwave', '🌩️', 'wizard bard druid shaman', 1, 2, 'save', 0, 'thunder', { shape: 'self', size: 10, dmg: '2d8', save: 'CON', half: true, push: 2, up: '1d8' }, 'คลื่นกระแทกรอบตัว ผลักศัตรูถอย 10 ฟุต'),
     s('curewounds', 'รักษาบาดแผล', 'Cure Wounds', '💚', 'cleric druid paladin bard ranger shaman', 1, 2, 'heal', 5, 'heal', { dmg: '2d8', up: '1d8' }, 'แตะตัวเพื่อฟื้น HP'),
-    s('healingword', 'ถ้อยคำเยียวยา', 'Healing Word', '🎶', 'cleric bard druid shaman alchemist', 1, 1, 'heal', 60, 'heal', { dmg: '1d8', up: '1d6' }, 'รักษาจากระยะไกล ปลุกเพื่อนที่ล้มได้'),
-    s('secondwind', 'ฮึดสู้', 'Second Wind', '💪', 'fighter knight samurai barbarian monk', 1, 2, 'heal', 0, 'heal', { dmg: '1d10' }, 'ฟื้น HP ให้ตัวเอง'),
+    s('healingword', 'ถ้อยคำเยียวยา', 'Healing Word', '🎶', 'cleric bard druid shaman alchemist', 1, 1, 'heal', 60, 'heal', { quick: true, dmg: '1d8', up: '1d6' }, 'รักษาจากระยะไกล ปลุกเพื่อนที่ล้มได้'),
+    s('secondwind', 'ฮึดสู้', 'Second Wind', '💪', 'fighter knight samurai barbarian monk', 1, 2, 'heal', 0, 'heal', { quick: true, dmg: '1d10' }, 'ฟื้น HP ให้ตัวเอง'),
     s('bless', 'อวยพร', 'Bless', '🌟', 'cleric paladin shaman', 1, 2, 'buff', 30, 'holy', { shape: 'circle', size: 10, status: 'ได้รับพร (Blessed)', rounds: 10, conc: true }, 'เพื่อนในวงบวก 1d4 ทุกการทอยโจมตีและทอยป้องกัน'),
-    s('shieldfaith', 'โล่ศรัทธา', 'Shield of Faith', '🛡️', 'cleric paladin knight', 1, 2, 'buff', 60, 'holy', { status: 'โล่เวท (Shielded)', rounds: 10, conc: true }, 'เป้าหมายได้ AC +2'),
+    s('shieldfaith', 'โล่ศรัทธา', 'Shield of Faith', '🛡️', 'cleric paladin knight', 1, 2, 'buff', 60, 'holy', { quick: true, status: 'โล่เวท (Shielded)', rounds: 10, conc: true }, 'เป้าหมายได้ AC +2'),
     s('entangle', 'รากไม้พันธนาการ', 'Entangle', '🌱', 'druid ranger shaman', 1, 2, 'save', 90, 'nature', { shape: 'circle', size: 10, save: 'STR', status: 'ถูกมัด (Restrained)', rounds: 5, re: true, conc: true }, 'รากไม้มัดทุกตัวในวง ทอยดิ้นหลุดได้ทุกท้ายเทิร์น'),
     s('shatter', 'เสียงสลาย', 'Shatter', '🔔', 'wizard sorcerer bard warlock', 3, 3, 'save', 60, 'thunder', { shape: 'circle', size: 10, dmg: '3d8', save: 'CON', half: true, up: '1d8' }, 'ระเบิดเสียงในวงกลาง'),
-    s('mistystep', 'ก้าวหมอก', 'Misty Step', '🌫️', 'wizard sorcerer warlock spellblade', 1, 2, 'teleport', 30, 'arcane', {}, 'วาร์ปไปช่องที่มองเห็น'),
+    s('mistystep', 'ก้าวหมอก', 'Misty Step', '🌫️', 'wizard sorcerer warlock spellblade', 1, 2, 'teleport', 30, 'arcane', { quick: true }, 'วาร์ปไปช่องที่มองเห็น'),
     s('holdperson', 'ตรึงร่าง', 'Hold Person', '⛓️', 'wizard cleric bard warlock', 3, 3, 'save', 60, 'arcane', { save: 'WIS', status: 'อัมพาต (Paralyzed)', rounds: 5, re: true, conc: true }, 'เป้าหมายขยับไม่ได้ ทอยดิ้นหลุดได้ทุกท้ายเทิร์น'),
     s('drain', 'ดูดวิญญาณ', 'Vampiric Touch', '🩸', 'necromancer warlock', 3, 3, 'attack', 5, 'necro', { dmg: '3d6', drain: true, up: '1d6' }, 'ดูดเลือดครึ่งหนึ่งของดาเมจกลับมาเป็น HP'),
     s('fireball', 'บอลเพลิง', 'Fireball', '☄️', 'wizard sorcerer', 5, 5, 'save', 150, 'fire', { shape: 'circle', size: 20, dmg: '8d6', save: 'DEX', half: true, up: '1d6' }, 'ระเบิดเพลิงวงกว้าง ระวังโดนเพื่อน'),
     s('lightningbolt', 'สายฟ้าฟาด', 'Lightning Bolt', '⚡', 'wizard sorcerer artificer', 5, 5, 'save', 0, 'lightning', { shape: 'line', size: 100, dmg: '8d6', save: 'DEX', half: true, up: '1d6' }, 'สายฟ้าพุ่งทะลุเป็นเส้นตรง'),
-    s('massheal', 'ฝนเยียวยา', 'Mass Healing Word', '🌈', 'cleric bard druid', 5, 5, 'heal', 60, 'heal', { shape: 'circle', size: 15, dmg: '3d4', up: '1d4' }, 'รักษาเพื่อนทุกคนในวง'),
+    s('massheal', 'ฝนเยียวยา', 'Mass Healing Word', '🌈', 'cleric bard druid', 5, 5, 'heal', 60, 'heal', { quick: true, shape: 'circle', size: 15, dmg: '3d4', up: '1d4' }, 'รักษาเพื่อนทุกคนในวง'),
     // ================= ชุดเพิ่ม =================
     // ---- คาถาพื้นฐานเพิ่ม (ไม่ใช้ SP แรงขึ้นเองที่เลเวล 5, 11, 17)
     s('shockgrasp', 'มือไฟฟ้า', 'Shocking Grasp', 'lightning-arc', 'wizard sorcerer artificer spellblade', 1, 0, 'attack', 5, 'lightning', { dmg: '1d8', status: 'เสียสมาธิ (Rattled)', rounds: 1 }, 'แตะแล้วช็อต เป้าหมายโจมตีครั้งต่อไปเสียเปรียบ'),
@@ -58,20 +59,20 @@
     s('gustpalm', 'ฝ่ามือลม', 'Gust Palm', 'whirlwind', 'monk druid shaman', 1, 0, 'save', 10, 'thunder', { dmg: '1d4', save: 'STR', push: 2 }, 'กระแทกลมใส่ ผลักถอย 10 ฟุต ใช้ผลักตกเหวหรือลงลาวาได้'),
     // ---- ท่าของสายบู๊
     s('tripstrike', 'ฟันขัดขา', 'Trip Attack', 'saber-slash', 'fighter monk samurai knight', 1, 1, 'attack', 'W', 'slash', { dmg: 'W+1d6', status: 'ล้มลง (Prone)' }, 'ตีโดนแล้วเป้าหมายล้ม เพื่อนที่ยืนติดจะตีได้เปรียบ'),
-    s('parrystance', 'ตั้งรับ', 'Parry Stance', 'round-shield', 'fighter knight samurai spellblade', 1, 1, 'buff', 0, 'arcane', { status: 'โล่เวท (Shielded)', rounds: 2 }, 'ตั้งการ์ด AC +2 เป็นเวลา 2 เทิร์น'),
+    s('parrystance', 'ตั้งรับ', 'Parry Stance', 'round-shield', 'fighter knight samurai spellblade', 1, 1, 'buff', 0, 'arcane', { quick: true, status: 'โล่เวท (Shielded)', rounds: 2 }, 'ตั้งการ์ด AC +2 เป็นเวลา 2 เทิร์น'),
     s('challenge', 'ท้าดวล', 'Challenge', 'conversation', 'knight samurai paladin barbarian', 1, 1, 'save', 30, 'thunder', { save: 'WIS', status: 'เสียสมาธิ (Rattled)', rounds: 2 }, 'ตะโกนท้า ศัตรูเสียสมาธิ โจมตีเสียเปรียบ'),
-    s('rage', 'คลุ้มคลั่ง', 'Rage', 'muscle-up', 'barbarian', 1, 2, 'buff', 0, 'fire', { status: 'คลั่ง (Raging)', rounds: 10 }, 'ดาเมจอาวุธ +2 และรับดาเมจจากอาวุธครึ่งเดียว 10 เทิร์น'),
-    s('rally', 'ปลุกใจทีม', 'Rally', 'shaking-hands', 'fighter knight bard paladin', 1, 2, 'heal', 30, 'heal', { shape: 'circle', size: 15, dmg: '1d8', temp: true }, 'เพื่อนในวงได้ HP ชั่วคราวเป็นเกราะซับดาเมจ'),
+    s('rage', 'คลุ้มคลั่ง', 'Rage', 'muscle-up', 'barbarian', 1, 2, 'buff', 0, 'fire', { quick: true, status: 'คลั่ง (Raging)', rounds: 10 }, 'ดาเมจอาวุธ +2 และรับดาเมจจากอาวุธครึ่งเดียว 10 เทิร์น'),
+    s('rally', 'ปลุกใจทีม', 'Rally', 'shaking-hands', 'fighter knight bard paladin', 1, 2, 'heal', 30, 'heal', { quick: true, shape: 'circle', size: 15, dmg: '1d8', temp: true }, 'เพื่อนในวงได้ HP ชั่วคราวเป็นเกราะซับดาเมจ'),
     s('layhands', 'วางมือรักษา', 'Lay on Hands', 'healing', 'paladin', 1, 1, 'heal', 5, 'heal', { dmg: '1d8', up: '1d8' }, 'พลังจากคำสาบาน เติมได้มากเท่าที่ยอมจ่าย SP'),
     s('steadyaim', 'กลั้นหายใจยิง', 'Steady Aim', 'bullseye', 'ranger gunslinger rogue assassin', 3, 2, 'attack', 'W', 'arrow', { dmg: 'W+2d8' }, 'นิ่งที่สุดในชีวิตแล้วค่อยยิง เพิ่มดาเมจ 2d8'),
     s('pinshot', 'ยิงตรึงขา', 'Pinning Shot', 'return-arrow', 'ranger gunslinger beastmaster', 3, 2, 'attack', 'W', 'arrow', { dmg: 'W+1d6', status: 'เชื่องช้า (Slowed)', rounds: 3 }, 'ยิงใส่ขา เป้าหมายเดินได้ครึ่งเดียว 3 เทิร์น'),
     s('volley', 'ห่าธนู', 'Volley', 'bow-arrow', 'ranger', 5, 4, 'save', 100, 'arrow', { shape: 'circle', size: 15, dmg: '5d8', save: 'DEX', half: true }, 'ยิงขึ้นฟ้าทั้งกำ ตกลงมาเป็นวง'),
     s('ricochet', 'กระสุนชิ่ง', 'Ricochet', 'pistol-gun', 'gunslinger', 5, 3, 'save', 0, 'arrow', { shape: 'line', size: 60, dmg: '4d8', save: 'DEX', half: true }, 'กระสุนทะลุแถวศัตรูเป็นเส้นตรง'),
-    s('smokebomb', 'ระเบิดควัน', 'Smoke Bomb', 'poison-gas', 'rogue assassin alchemist', 1, 2, 'buff', 0, 'poison', { status: 'ซ่อนตัว (Hidden)', rounds: 2 }, 'หายไปในควัน โจมตีครั้งต่อไปได้เปรียบ'),
+    s('smokebomb', 'ระเบิดควัน', 'Smoke Bomb', 'poison-gas', 'rogue assassin alchemist', 1, 2, 'buff', 0, 'poison', { quick: true, status: 'ซ่อนตัว (Hidden)', rounds: 2 }, 'หายไปในควัน โจมตีครั้งต่อไปได้เปรียบ'),
     s('poisonblade', 'อาบพิษคมมีด', 'Envenom', 'plain-dagger', 'assassin rogue alchemist', 1, 2, 'attack', 'W', 'poison', { dmg: 'W+1d6', status: 'ติดพิษ (Poisoned)', rounds: 3 }, 'โดนแล้วติดพิษ โจมตีเสียเปรียบ 3 เทิร์น'),
     s('execute', 'ปลิดชีพ', 'Assassinate', 'death-skull', 'assassin', 7, 5, 'attack', 'W', 'slash', { dmg: 'W+6d6' }, 'การโจมตีเดียวที่ซ้อมมาทั้งชีวิต'),
     s('stunfist', 'หมัดจุดตาย', 'Stunning Strike', 'punch', 'monk', 5, 3, 'save', 5, 'slash', { dmg: '2d8', save: 'CON', half: true, status: 'มึนงง (Stunned)', rounds: 1 }, 'กดจุดให้ขยับไม่ได้ทั้งเทิร์น'),
-    s('windstep', 'ย่างเมฆา', 'Step of the Wind', 'run', 'monk', 3, 2, 'teleport', 40, 'nature', {}, 'พุ่งข้ามหัวศัตรูไปโผล่อีกฝั่ง'),
+    s('windstep', 'ย่างเมฆา', 'Step of the Wind', 'run', 'monk', 3, 2, 'teleport', 40, 'nature', { quick: true }, 'พุ่งข้ามหัวศัตรูไปโผล่อีกฝั่ง'),
     s('iaido', 'ฟันชักดาบ', 'Iaido Slash', 'crossed-swords', 'samurai', 5, 4, 'save', 0, 'slash', { shape: 'line', size: 30, dmg: '5d8', save: 'DEX', half: true }, 'พุ่งผ่านแล้วค่อยได้ยินเสียงดาบ'),
     s('earthbreaker', 'ทุบแผ่นดิน', 'Earthbreaker', 'warhammer', 'barbarian fighter', 5, 4, 'save', 0, 'nature', { shape: 'self', size: 10, dmg: '4d8', save: 'STR', half: true, status: 'ล้มลง (Prone)' }, 'ทุบพื้นจนทุกตัวรอบข้างล้ม'),
     s('actionsurge', 'เฮือกสุดท้าย', 'Battle Surge', 'sword-clash', 'fighter', 7, 5, 'attack', 'W', 'slash', { dmg: 'W+5d8' }, 'รวมแรงทั้งหมดในดาบเดียว'),
@@ -132,6 +133,8 @@
     s('disintegrate', 'สลายเป็นผง', 'Disintegrate', 'magic-swirl', 'wizard sorcerer spellblade artificer', 11, 11, 'save', 60, 'arcane', { dmg: '10d6+40', save: 'DEX', up: '3d6' }, 'ลำแสงเขียวเส้นเดียว ไม่หลบก็ไม่เหลือ'),
     s('meteor', 'ฝนดาวตก', 'Meteor Swarm', 'burning-meteor', 'wizard sorcerer', 17, 17, 'save', 600, 'fire', { shape: 'circle', size: 40, dmg: '20d6+20', save: 'DEX', half: true }, 'ท้องฟ้าร่วงลงมาทั้งผืน'),
   ];
+  // ชุดใหญ่ในตำรา (public/spells-more.js) ต้องเรียนก่อนถึงจะใช้ได้
+  const MORE = NODE ? require('./spells-more.js') : typeof SpellsMore !== 'undefined' ? SpellsMore : null, PATHS = NODE ? require('./paths.js') : typeof Paths !== 'undefined' ? Paths : null, BOOK = MORE ? MORE(s).map(x => ({ ...x, book: true })) : [];
   // ท่าประจำเผ่า ได้มาพร้อมเผ่า ไม่ต้องตั้งค่า
   const RACE = Object.fromEntries(Object.entries({
     dragonborn: ['ลมหายใจมังกร', 'Dragon Breath', 'dragon-head', 2, 'save', 0, 'fire', { shape: 'cone', size: 15, dmg: '2d8', save: 'DEX', half: true, up: '1d8' }, 'พ่นไฟจากสายเลือดมังกร'],
@@ -149,9 +152,18 @@
   }).map(([k, [n, en, icon, cost, kind, range, fx, o, desc]]) => [k, [{ ...s('race' + k, n, en, icon === 'raven' ? 'conversation' : icon, '', 1, cost, kind, range, fx, o, desc), race: true }]]));
   // คาถาที่ตัวละครใช้ได้: ตรงอาชีพ หรือมีชื่อคาถาอยู่ในช่อง "สกิล" ของตัวละคร, อาชีพกำหนดเองใช้ได้ทุกอัน
   function known(ch, list) {
-    const text = String(ch?.skills || '').toLowerCase(); const cls = ch?.classKey || 'custom';
-    return (ch?.cards || []).concat(RACE[ch?.raceKey] || [], (list || []).filter(x => cls === 'custom' || x.classes.includes('*') || x.classes.includes(cls)
-      || (x.n && text.includes(x.n.toLowerCase())) || (x.en && text.includes(x.en.toLowerCase()))));
+    const text = String(ch?.skills || '').toLowerCase(); const cls = ch?.classKey || 'custom', book = ch?.book || [];
+    return (ch?.cards || []).concat(RACE[ch?.raceKey] || [], PATHS?.cardsOf(ch) || [], (list || []).filter(x => book.includes(x.id) || (!x.book && (cls === 'custom' || x.classes.includes('*') || x.classes.includes(cls)
+      || (x.n && text.includes(x.n.toLowerCase())) || (x.en && text.includes(x.en.toLowerCase()))))));
+  }
+  // ---------- ตำราเวท: คาถาชุดใหญ่ไม่ขึ้นบนมือเอง ผู้เล่นเลือกเรียนเท่าที่จำไหว
+  const FULL = new Set(['wizard', 'sorcerer', 'warlock', 'necromancer', 'cleric', 'druid', 'shaman', 'bard', 'artificer', 'alchemist', 'custom']), ALT_AT = 4;
+  const bookSize = (ch, lvl) => FULL.has(ch?.classKey) || !ch?.classKey ? 2 + lvl : 1 + Math.ceil(lvl / 3);
+  const inClass = (sp, k) => k === 'custom' || sp.classes.includes('*') || sp.classes.includes(k);
+  // เรียนไม่ได้เพราะอะไร -> ข้อความ | null
+  function cantLearn(ch, sp, lvl) {
+    const own = inClass(sp, ch?.classKey || 'custom'); if (own && !sp.book) return 'ใช้ได้อยู่แล้ว ไม่ต้องเรียน'; if (own) return lvl < sp.lvl ? `ต้องเลเวล ${sp.lvl}` : null;
+    if (ch?.alt && inClass(sp, ch.alt)) return Math.floor(lvl / 2) < sp.lvl ? `ข้ามอาชีพ ต้องเลเวล ${sp.lvl * 2}` : null; return 'ไม่ใช่คาถาของอาชีพนี้';
   }
   // ระยะอาวุธเริ่มต้นจากชื่อ (ฟุต) ถ้า DM ไม่ได้กำหนดเอง
   function weaponRange(it) {
@@ -161,5 +173,5 @@
     if (/หอก|ง้าว|ทวน|spear|halberd|lance/i.test(n)) return 10; return 5;
   }
   const weaponFx = (it) => { const n = String(it?.name || ''); return /ปืน|gun/i.test(n) ? 'bullet' : /ระเบิด|ขวด|bomb/i.test(n) ? 'fire' : weaponRange(it) > 10 ? 'arrow' : 'slash'; };
-  return { KINDS, SHAPES, FX, DEFAULTS, RACE, known, weaponRange, weaponFx };
+  return { KINDS, SHAPES, FX, DEFAULTS, BOOK, RACE, known, bookSize, cantLearn, inClass, ALT_AT, weaponRange, weaponFx };
 });

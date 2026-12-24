@@ -86,6 +86,10 @@
   }
   // solid = ช่องของศัตรู (ผ่านไม่ได้), soft = ช่องของเพื่อน (ผ่านได้แต่หยุดไม่ได้), avoid = เลี่ยงถ้าทำได้
   // -> { cost: Map(key -> squares), prev: Map(key -> key) }
+  // o.fly = บินข้ามพื้นเดินยากได้, o.slow = Set ช่องที่คาถาทำให้เดินช้า
+  function stepOf(m, x, y, size, o = {}) {
+    if (o.fly) return 1; let c = stepCost(m, x, y, size); if (o.slow) for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) if (o.slow.has(key(m, x + i, y + j))) return c + 1; return c;
+  }
   function reach(m, from, max, o = {}) {
     const size = from.size || 1, solid = o.solid, soft = o.soft;
     const cost = new Map(), prev = new Map(), stops = new Set();
@@ -100,8 +104,8 @@
         // เดินทแยงตัดมุมกำแพงไม่ได้
         if (dx && dy && (!canStand(m, x + dx, y, size) || !canStand(m, x, y + dy, size))) continue;
         if (!step(m, x, y, nx, ny, size)) continue;
-        const hazard = o.avoid && hasHazard(m, nx, ny, size) ? o.avoid : 0;
-        const nc = c + stepCost(m, nx, ny, size) + hazard;
+        const hazard = o.avoid && !o.fly && hasHazard(m, nx, ny, size) ? o.avoid : 0;
+        const nc = c + stepOf(m, nx, ny, size, o) + hazard;
         if (nc > max) continue;
         const nk = key(m, nx, ny);
         if (cost.has(nk) && cost.get(nk) <= nc) continue;
@@ -372,5 +376,5 @@
     return { theme, w, h, seed, cells: m.cells, spawn: { x: spawn[0], y: spawn[1] }, light: THEMES[theme].light, spots, reachableNow: far.cost.size };
   }
 
-  return { edge, setEdge, between, shut, step, sealed, TILES, THEMES, DIRS, inside, at, tile, walkable, opaque, dist, footprint, canStand, reach, pathTo, fov, cover, area, generate, rng };
+  return { edge, setEdge, between, shut, step, sealed, TILES, THEMES, DIRS, inside, at, tile, walkable, opaque, dist, footprint, canStand, stepOf, reach, pathTo, fov, cover, area, generate, rng };
 });

@@ -2,7 +2,7 @@
 process.exitCode = 1;
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path'), { spawn, spawnSync } = require('child_process'), { io } = require('socket.io-client');
 const Grid = require('../public/grid.js'), Places = require('../content/places.js'), Rules = require('../public/rules.js'), STORIES = require('../content/stories.js'), ROOT = path.join(__dirname, '..');
-const PORT = 4700 + Math.floor(Math.random() * 90), DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dnd-place-')), wait = (ms) => new Promise(r => setTimeout(r, ms)); let n = 0; const pass = (t) => { n++; console.log('  ✓', t); };
+const PORT = 7000 + Math.floor(Math.random() * 90), DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'dnd-place-')), wait = (ms) => new Promise(r => setTimeout(r, ms)); let n = 0; const pass = (t) => { n++; console.log('  ✓', t); };
 
 // ---------- ไม่ต้องเปิดเซิร์ฟเวอร์
 const c = spawnSync(process.execPath, [path.join(ROOT, 'tools', 'paint', 'check.js')], { encoding: 'utf8' }); assert.equal(c.status, 0, c.stdout + c.stderr); pass(c.stdout.trim() + ' และภาพวาดจากผังล่าสุดทุกที่');
@@ -14,8 +14,8 @@ for (const d of STORIES) for (const s of d.scenes) assert(/^art:(place|map)-/.te
 // ---------- เล่นจริงผ่านเซิร์ฟเวอร์
 const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], { env: { ...process.env, PORT, DATA_DIR, DM_USERNAME: 'dm', DM_PASSWORD: 'test-only-pw' }, stdio: ['ignore', 'pipe', 'inherit'] });
 class P {
-  constructor() { this.s = io(`http://localhost:${PORT}`); this.s.on('room', v => { this.room = v; }); }
-  call(ev, d) { return new Promise(r => this.s.emit(ev, d, r)); }
+  constructor() { this.s = io(`http://localhost:${PORT}`); this.s.on('room', v => { this.room = v.lib === 'same' ? { ...v, spells: this.room.spells, bestiary: this.room.bestiary, tales: this.room.tales } : v; }); }
+  call(ev, d) { return new Promise(r => this.s.emit(ev, /^(createRoom|joinRoom|watch)$/.test(ev) ? { ...d, lite: true } : d, r)); }
   async ok(type, d = {}) { const r = await this.call('act', { type, ...d }); assert(!r.error, `${type}: ${r.error}`); await wait(12); return r; }
   async bad(type, d, re) { const r = await this.call('act', { type, ...d }); assert(r.error && re.test(r.error), `${type} ควรถูกปฏิเสธ ได้: ${JSON.stringify(r)}`); }
 }
@@ -23,7 +23,7 @@ class P {
   await new Promise(r => srv.stdout.on('data', d => /พร้อมใช้งาน/.test(d) && r()));
   const dm = new P(), a = new P(); assert((await dm.call('login', { username: 'dm', password: 'test-only-pw' })).token); await a.call('register', { username: 'aaa', password: 'pw-aaa' });
   await a.call('saveCharacter', { name: 'aaa', classKey: 'fighter', raceKey: 'human', charClass: 'fighter', stats: { STR: 16, DEX: 14, CON: 14, INT: 10, WIS: 10, CHA: 10 }, maxHp: 40, maxSp: 5, ac: 14, speed: '30ft', startWeapon: { name: 'ดาบยาว', damage: '1d8' } });
-  const { code } = await dm.call('createRoom', { name: 't' }); await dm.ok('SET_OPT', { k: 'askUse', v: false }); assert((await a.call('joinRoom', { code })).ok); await wait(30); const map = () => dm.room.map;
+  const { code } = await dm.call('createRoom', { name: 't' }); await dm.ok('SET_OPT', { k: 'askUse', v: false }); assert((await a.call('joinRoom', { code })).ok); for (let i = 0; i < 250 && !(dm.room && a.room); i++) await wait(20); await wait(30); const map = () => dm.room.map;
   assert.equal(dm.room.tales.places.length, Places.list.length); assert.equal(a.room.tales, undefined); await a.bad('MAP_PLACE', { id: 'inn' }, /DM/); await dm.bad('MAP_PLACE', { id: 'nope' }, /ไม่พบ/); pass('รายการแมพส่งให้ DM เท่านั้น');
 
   let foes = 0, hid = 0; const fits = {}; for (const p of Places.list) {

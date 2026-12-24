@@ -121,6 +121,7 @@ const effectiveAC = (ch) => {
     for (const u of ch.equipped.worn || []) ac += ch.inventory.find(i => i.uid === u)?.acBonus || 0;
     if (!ch.equipped.armor) { if (ch.classKey === 'barbarian') ac += Math.max(0, mod(ch.stats?.CON)); if (ch.classKey === 'monk') ac += Math.max(0, mod(ch.stats?.WIS)); if (ch.raceKey === 'lizardfolk') ac += 3; if (ch.raceKey === 'tortle') ac = Math.max(ac, 17); }
     if (ch.raceKey === 'warforged') ac++; if (Rules.hasFeat(ch, 'stone')) ac++;
+    ac += Rules.sum(ch, 'ac');
     for (const re of [/Shielded/, /Hasted/]) if ((ch.statuses || []).some(s => re.test(s))) ac += 2;
     return ac;
 };
@@ -184,14 +185,17 @@ function ensureDmData(u) {
     for (const b of u.bestiary) if (b.look === undefined && !b.img && ART_OF[b.name]) b.look = { img: 'art:' + ART_OF[b.name], style: 'stand', scale: 1, flip: b.name === 'หมาป่า' };      // ใส่ให้เฉพาะตัวที่มากับเกมและยังไม่เคยตั้งรูป
     if (u.sellRate === undefined) u.sellRate = 0.5;
     if (!u.spells) u.spells = Spells.DEFAULTS.map(s => ({ ...s }));
-    if ((u.pack || 0) < 5) packFive(u);
+    if ((u.pack || 0) < 6) packSix(u);
 }
+// ของชุดใหญ่ที่มากับเกม (มอนสเตอร์และคาถาชุดเพิ่ม) ใช้ร่วมกันทุกบัญชี ไม่คัดลอก ถ้า DM แก้หรือลบ จึงค่อยจำไว้ใน u.cut ของคนนั้น
+const LIB = { beasts: Monsters.list.filter(m => !Monsters.base.includes(m)).map(m => ({ id: 'lib-' + (m.en || m.name).toLowerCase().replace(/[^a-z0-9ก-๙]+/g, '-'), notes: '', ...m })), spells: Spells.BOOK };
+const withLib = (own, lib, cut) => { const c = new Set(cut || []); return (own || []).concat(c.size ? lib.filter(x => !c.has(x.id)) : lib); }, beastsOf = (u) => u ? withLib(u.bestiary, LIB.beasts, u.cut) : [], spellsOf = (u) => u ? withLib(u.spells, LIB.spells, u.cut) : [];
 // ของใหม่ที่มากับเกม: เติมให้ครั้งเดียว ไม่ทับของที่ DM แก้ไว้ และไม่เอาตัวที่ DM ลบกลับมาอีก
-function packFive(u) {
+function packSix(u) {
     for (const b of u.bestiary) { const q = Monsters.UPGRADE[b.name]; if (q && !b.st) for (const [k, v] of Object.entries(q)) if (b[k] === undefined || (k === 'speed' && b.speed === 40)) b[k] = structuredClone(v); }
-    const have = new Set(u.bestiary.map(b => b.name)); for (const m of Monsters.list) if (!have.has(m.name)) u.bestiary.push({ id: uid('b'), notes: '', ...structuredClone(m) });
-    for (const d of Spells.DEFAULTS) { const old = u.spells.find(s => s.id === d.id || s.n === d.n); if (!old) u.spells.push({ ...d }); else for (const k of ['dt', 'up', 'conc', 're', 'cure', 'temp']) if (old[k] === undefined && d[k] !== undefined) old[k] = d[k]; }
-    u.pack = 5;
+    const have = new Set(u.bestiary.map(b => b.name)); for (const m of (u.pack || 0) < 5 ? Monsters.base : []) if (!have.has(m.name)) u.bestiary.push({ id: uid('b'), notes: '', ...structuredClone(m) });
+    for (const d of Spells.DEFAULTS) { const old = u.spells.find(s => s.id === d.id || s.n === d.n); if (!old) { if ((u.pack || 0) < 5) u.spells.push({ ...d }); } else for (const k of ['dt', 'up', 'conc', 're', 'cure', 'temp', 'quick', 'mod', 'again']) if (old[k] === undefined && d[k] !== undefined) old[k] = d[k]; }
+    u.pack = 6;
 }
 // ร้านสำเร็จรูป: เก็บของร้านเดิมไว้เสมอ สลับกลับมาแล้วของที่ DM แก้ไว้ยังอยู่ครบ
 function stockShop(u, s, add) {
@@ -226,12 +230,12 @@ function seed() {
     db.users[SEED_DM_USER].isSeed = true;
     ensureDmData(db.users[SEED_DM_USER]);
     for (const u of Object.values(db.users)) if (u.role === 'dm') ensureDmData(u);
-    for (const r of Object.values(db.rooms)) { r.logs = (r.logs || []).slice(-150); if (r.combat?.active && !r.combat.res) r.combat.res = { moved: 0, dash: 0, disengage: false, acted: false, death: false }; }
+    for (const r of Object.values(db.rooms)) { r.logs = (r.logs || []).slice(-150); for (const c of [r.combat, ...Object.values(r.fights || {}).map(f => f.combat)]) if (c?.active && !c.res) c.res = { moved: 0, dash: 0, disengage: false, acted: false, death: false }; Battle.hydrate(r); }
     save();
 }
 
 const byLogin = (name) => { const k = String(name || '').toLowerCase(), u = Object.hasOwn(db.users, k) ? db.users[k] : null; return u && !u.guest ? u : Object.values(db.users).find(x => x.login === k) || null; };
-const U = (key) => db.users[String(key || '').toLowerCase()];
+const U = (key) => { const k = String(key || '').toLowerCase(); return Object.hasOwn(db.users, k) ? db.users[k] : undefined; };
 const displayName = (key) => { const u = U(key); return u?.character?.name || u?.username || key; };
 const pubMe = (u) => ({ username: u.username, key: u.key, role: u.role, guest: !!u.guest, isSeed: !!u.isSeed, character: u.character ? charView(u.character, true) : null, hasCharacter: !!u.character });
 
@@ -247,7 +251,7 @@ function charView(c, full) {
         xp: c.xp || 0, level: lvl, nextXp: XP_TABLE[lvl] ?? null, prof: 2 + Math.floor((lvl - 1) / 4),
         statuses: c.statuses, timers: c.timers, deathSaves: c.deathSaves,
         weapon: find('weapon'), armor: find('armor'), shield: find('shield'),
-        feats: c.feats || [], insp: !!c.insp, thp: c.thp || 0, conc: c.conc?.n || null, hd: c.hd ?? lvl, skillsOn: Rules.skillsOf(c), attacks: Rules.attacks(c, lvl), resist: Battle.guardOf({ type: 'player', obj: c, statuses: c.statuses }).res,
+        armed: c.armed || [], book: c.book || [], path: c.path || null, alt: c.alt || null, echo: Object.keys(c.echo || {}), effs: Object.fromEntries(Object.entries(c.eff || {}).filter(([s]) => c.statuses.includes(s)).map(([s, m]) => [s, Rules.modText(m)])), feats: c.feats || [], insp: !!c.insp, thp: c.thp || 0, conc: c.conc?.n || null, hd: c.hd ?? lvl, skillsOn: Rules.skillsOf(c), attacks: Rules.attacks(c, lvl), resist: Battle.guardOf({ type: 'player', obj: c, statuses: c.statuses }).res,
     };
     if (full) { v.pick = c.pick || 0; v.cards = c.cards || []; v.gold = c.gold; v.inventory = c.inventory; v.equipped = c.equipped; }
     return v;
@@ -311,10 +315,17 @@ function monsterCond(m) {
 }
 
 // เรียกภายใน Battle.on(...) = มองจากแมพที่คนดูอยู่
+// ศึกที่กำลังเกิดบนแมพอื่น ผู้เล่นรู้แค่ว่าเพื่อนกำลังสู้อยู่ที่ไหน
+function fightList(room, here, isDM) {
+    return Battle.fights(room).filter(s => s !== here).map(s => {
+        const { combat: c, action: a } = room.fights[s.id], o = c.order[c.turn], foes = c.order.filter(q => q.type === 'monster').map(q => room.monsters.find(m => m.id === q.id)).filter(m => m && !m.down);
+        return { id: isDM ? s.id : undefined, name: s.name, turn: (o?.type === 'player' ? displayName(o.id) : isDM ? room.monsters.find(m => m.id === o?.id)?.name : null) || null, ...(isDM ? { round: c.round, foe: o?.type === 'monster', acted: !!c.res?.acted, won: !foes.length && c.order.some(q => q.type === 'monster'), wait: a?.stage === 'pending', left: foes.length } : {}) };
+    });
+}
 function roomView(room, me) {
     const isDM = room.dm === me;
     const dmU = U(room.dm);
-    const online = new Set(socketsIn(room.code).map(s => s.data.user)), here = Battle.scene(room), apart = Battle.split(room), fight = Battle.fight(room), far = Battle.fightScene(room), away = far && far !== here ? far : null;
+    const online = new Set(socketsIn(room.code).map(s => s.data.user)), here = Battle.scene(room), apart = Battle.split(room), fight = Battle.fight(room);
     const party = room.members.filter(k => U(k)?.character).map(k => ({
         key: k, username: U(k).username, online: online.has(k), guest: isDM ? !!U(k).guest : undefined,
         char: charView(U(k).character, isDM || k === me), at: Battle.whereIs(room, k), here: Battle.whereIs(room, k) === here.id, place: apart ? room.scenes.find(x => x.id === Battle.whereIs(room, k))?.name : undefined,
@@ -322,7 +333,7 @@ function roomView(room, me) {
     const monsters = room.monsters.filter(m => isDM || Battle.seenByParty(room, 'm:' + m.id)).map(m => {
         if (isDM) return { ...m, away: Battle.elsewhere(room, m) };
         const show = m.revealHp;
-        return { id: m.id, name: m.name, icon: m.icon, img: m.img, look: m.look, ac: m.ac, statuses: m.statuses, down: m.down, size: m.size || 1, ally: m.ally,
+        return { id: m.id, name: m.name, icon: m.icon, img: m.img, look: m.look, ac: m.ac, statuses: m.statuses, down: m.down, size: m.size || 1, ally: m.ally, owner: m.owner,
             revealHp: show, hp: show ? m.hp : null, maxHp: show ? m.maxHp : null, cond: monsterCond(m)};
     });
     const order = fight.order.map(o => {
@@ -335,9 +346,9 @@ function roomView(room, me) {
         code: room.code, name: room.name, isDM, me,
         dm: { key: room.dm, name: dmU?.username || room.dm, online: online.has(room.dm) },
         party, monsters,
-        combat: { ...fight, order }, split: apart, fightAt: away ? { id: isDM ? away.id : undefined, name: away.name, turn: (o => o?.type === 'player' ? displayName(o.id) : isDM ? room.monsters.find(m => m.id === o?.id)?.name : null)(room.combat.order[room.combat.turn]) || null } : null,
-        action: away ? null : actionView(room), map: Battle.view(room, me, isDM), ...Play.view(room, me, isDM), spells: dmU?.spells || [],
-        autoRules: room.autoRules, casual: !!room.casual, lan: isDM ? lanUrl() : undefined, autoMon: !!room.autoMon, lockMove: !!room.lockMove, askUse: room.askUse !== false,
+        combat: { ...fight, order, won: !!fight.active && fight.order.some(o => o.type === 'monster') && fight.order.every(o => o.type !== 'monster' || (room.monsters.find(m => m.id === o.id)?.down ?? true)) }, split: apart, fights: fightList(room, here, isDM), fightAt: fight.active ? null : fightList(room, here, isDM)[0] || null,
+        action: room.action ? actionView(room) : null, map: Battle.view(room, me, isDM), ...Play.view(room, me, isDM), spells: spellsOf(dmU),
+        autoRules: room.autoRules, casual: !!room.casual, lan: isDM ? lanUrl() : undefined, autoMon: !!room.autoMon, lockMove: !!room.lockMove, askUse: room.askUse !== false, rules: room.rules || {},
         event: room.event, shopOpen: room.shopOpen, lockTurns: room.lockTurns,
         shop: (isDM || room.shopOpen) ? (dmU?.shop || []) : [], sellRate: dmU?.sellRate ?? 0.5,
         shopName: dmU?.shopName || 'ร้านค้าของพ่อค้า',
@@ -346,13 +357,13 @@ function roomView(room, me) {
             return { key: k, name: displayName(k), item: it ? { id: it.id, name: it.name, icon: it.icon, price: it.price } : null, ...hg };
         }),
         maxPlayers: MAX_PLAYERS, hist: isDM ? History.view(room) : undefined, ...Stories.view(room, isDM), tales: isDM ? Stories.LIB : undefined, shopAt: isDM ? dmU?.shopAt || 'own' : undefined,
-        bestiary: isDM ? (dmU?.bestiary || []) : undefined,
+        bestiary: isDM ? beastsOf(dmU) : undefined, addons: isDM ? dmU?.addons || [] : undefined,
         logs: room.logs.filter(l => !l.secret || isDM || l.by === me).slice(-120),
     };
 }
 function broadcast(room) {
     Battle.ensure(room); Battle.touch(room);
-    const f = Battle.fightScene(room); if (f) Battle.on(room, f.id, () => {
+    for (const f of Battle.fights(room)) Battle.on(room, f.id, () => {
         for (const m of Battle.joiners(room)) { rollInitMonster(m); room.combat.order.push({ type: 'monster', id: m.id }); sortOrderKeepCurrent(room); sys(room, `⚔️ ${m.name} เข้าร่วมการต่อสู้!`, 'bad'); }
         for (const k of Battle.crew(room, f)) if (!room.combat.order.some(o => o.type === 'player' && o.id === k)) { rollInitPlayer(room, k); addToCombat(room, 'player', k); sys(room, `⚔️ ${displayName(k)} เข้าร่วมการต่อสู้!`, 'good'); }
     });
@@ -369,7 +380,7 @@ function send(room, s, fx) {
 function sendFrom(room, s, fx, w, isDM) {
     const v = { ...roomView(room, w || s.data.user), watch: w || undefined, fx: isDM && !Battle.occupied(room, Battle.scene(room)) ? [] : Battle.filterFx(room, fx, isDM, w || s.data.user) };
     // สมุดมอนสเตอร์ คาถา และเรื่องสำเร็จรูปก้อนใหญ่และแทบไม่เปลี่ยน ส่งซ้ำเฉพาะตอนที่มันเปลี่ยนจริง
-    if (s.data.lite) { const key = crypto.createHash('md5').update(JSON.stringify([v.spells, v.bestiary, isDM])).digest('hex'); if (s.data.libKey === key) { delete v.spells; delete v.bestiary; delete v.tales; v.lib = 'same'; } else s.data.libKey = key; }
+    if (s.data.lite) { const own = U(room.dm), key = crypto.createHash('md5').update(JSON.stringify([own?.spells, isDM && own?.bestiary, own?.cut, isDM])).digest('hex'); if (s.data.libKey === key) { delete v.spells; delete v.bestiary; delete v.tales; v.lib = 'same'; } else s.data.libKey = key; }
     s.emit('room', v);
 }
 function broadcastRoomsOfDm(dmKey) { for (const r of Object.values(db.rooms)) if (r.dm === dmKey) broadcast(r); }
@@ -380,6 +391,7 @@ function emitRoll(room, entry) {
         if (!entry.secret || (!s.data.watch && (k === room.dm || k === entry.by))) s.emit('rolled', entry);
     }
 }
+const tellAll = (room, ev, data) => { for (const s of socketsIn(room.code)) s.emit(ev, data); };
 function pushMe(key) { const u = U(key); if (!u) return; for (const [, s] of io.sockets.sockets) if (s.data.user === key) s.emit('me', pubMe(u)); }
 
 // ---- combat helpers
@@ -392,14 +404,20 @@ function sortOrderKeepCurrent(room) {
     c.order.sort((a, b) => initFor(room, b) - initFor(room, a));
     if (cur) c.turn = Math.max(0, c.order.findIndex(o => o.type === cur.type && o.id === cur.id));
 }
+// เข้าศึกของแมพที่ตัวนั้นยืนอยู่
 function addToCombat(room, type, id) {
+    const at = type === 'player' ? Battle.whereIs(room, id) : Battle.homeOf(room, 'm:' + id)?.id; Battle.on(room, at || Battle.scene(room)?.id, () => joinHere(room, type, id));
+}
+function joinHere(room, type, id) {
     if (!room.combat.active || room.combat.order.some(o => o.type === type && o.id === id)) return;
     room.combat.order.push({ type, id });
     sortOrderKeepCurrent(room);
 }
-function removeFromCombat(room, type, id) {
-    const c = room.combat; const idx = c.order.findIndex(o => o.type === type && o.id === id);
-    if (idx < 0) return;
+function removeFromCombat(room, type, id) { for (const [at, f] of Object.entries(room.fights)) if (f.combat.order.some(o => o.type === type && o.id === id)) Battle.on(room, at, () => leaveHere(room, type, id)); }
+function leaveHere(room, type, id) {
+    const c = room.combat, a = room.action, is = (o) => o.type === type && o.id === id; let idx = c.order.findIndex(is);
+    if (idx < 0) return; if (a && (is(a.actor) || is(a.target))) { if (a.stage !== 'done' && !is(a.actor)) Battle.unspend(room, a); room.action = null; }
+    if (c.active && idx === c.turn && c.order.length > 1) { advanceTurn(room, 1); idx = c.order.findIndex(is); if (idx < 0) return; }      // ตาของคนที่ออกไป: คนถัดไปได้เริ่มเทิร์นใหม่ ไม่ใช่รับแอ็กชันที่ใช้แล้ว
     c.order.splice(idx, 1);
     if (idx < c.turn) c.turn--;
     if (c.turn >= c.order.length) c.turn = 0;
@@ -411,22 +429,23 @@ function rollInitPlayer(room, k, surprised) {
 }
 function rollInitMonster(m, surprised) { const r = surprised ? Math.min(rand(20), rand(20)) : rand(20); m.initiative = r + (m.initMod || 0); return { r, v: m.initiative }; }
 
-const advanceTurn = (room, dir) => { const f = Battle.fightScene(room); if (f) Battle.on(room, f.id, () => stepTurn(room, dir)); };
-function stepTurn(room, dir) {
+function advanceTurn(room, dir) {
     const c = room.combat; if (!c.active || !c.order.length) return;
-    room.action = null;
+    room.action = null; let fresh = false;
     const done = c.order[c.turn]; if (dir > 0) { Battle.turnEnd(room, done); if (done?.type === 'player' && room.autoMon) Battle.legend(room); }
     for (let i = 0; i < c.order.length; i++) {
         c.turn += dir;
-        if (c.turn >= c.order.length) { c.turn = 0; c.round++; }
+        if (c.turn >= c.order.length) { c.turn = 0; c.round++; fresh = true; if (Battle.House.on(room, 'reinit')) { for (const o of c.order) if (o.type === 'player') rollInitPlayer(room, o.id); else { const m = room.monsters.find(m => m.id === o.id); if (m) rollInitMonster(m); } c.order.sort((a, b) => initFor(room, b) - initFor(room, a)); sys(room, '🎲 ทอยลำดับใหม่ทั้งวง', 'info'); } }
         if (c.turn < 0) { c.turn = c.order.length - 1; c.round = Math.max(1, c.round - 1); }
         const o = c.order[c.turn];
         if (o.type === 'monster' && room.monsters.find(m => m.id === o.id)?.down) continue;
         if (o.type === 'player' && (!room.members.includes(o.id) || Battle.outOfFight(room, o))) continue;
         break;
     }
+    if (fresh) Battle.House.lair(room);
     const o = c.order[c.turn];
-    sys(room, `▶ รอบที่ ${c.round} — ตาของ ${o.type === 'player' ? displayName(o.id) : Battle.publicName(room, 'm:' + o.id)}`, 'turn');
+    const nm = o.type === 'player' ? displayName(o.id) : Battle.publicName(room, 'm:' + o.id); sys(room, `▶ รอบที่ ${c.round} — ${nm === '???' ? 'มีบางอย่างขยับอยู่ในจุดที่มองไม่เห็น' : `ตาของ ${nm}`}`, 'turn');
+    if (room.brag && !room.brag.text && ++room.brag.n > 1) room.brag = null; if (room.event?.t && Date.now() - room.event.t > 60000) room.event = null;      // ประกาศเก่าไม่ค้างบังแมพตอนสู้
     Battle.turnStart(room, o);
 }
 
@@ -445,7 +464,7 @@ function setPlayerHp(room, k, hp) {
     if (before > 0 && ch.hp === 0) {
         ch.deathSaves = { s: 0, f: 0 };
         if (!ch.statuses.includes('หมดสติ')) ch.statuses.push('หมดสติ');
-        sys(room, `💀 ${ch.name} หมดสติ! ต้องทอย Death Save`, 'bad');
+        sys(room, `💀 ${ch.name} หมดสติ! ต้องทอยรอดตาย`, 'bad');
     }
     if (before === 0 && ch.hp > 0) {
         ch.deathSaves = { s: 0, f: 0 };
@@ -468,17 +487,28 @@ function spawnMonster(room, tpl, near, where) {
     rollInitMonster(m); room.monsters.push(m);
     const live = Battle.ensure(room), sc = where || live;
     Battle.place(room, sc, 'm:' + m.id, near || { x: sc.w >> 1, y: sc.h >> 1 });
-    if (Battle.fightScene(room) === sc && !m.ally) addToCombat(room, 'monster', m.id);
+    if (!m.ally) addToCombat(room, 'monster', m.id);
     return m;
 }
 // ที่อยู่ในวงแลน ให้ DM ที่เปิดเกมบนเครื่องตัวเองส่งลิงก์ให้เพื่อนในบ้านได้
 function lanUrl() { const a = Object.values(os.networkInterfaces()).flat().find(n => n && n.family === 'IPv4' && !n.internal && /^(192\.168|10|172\.(1[6-9]|2\d|3[01]))\./.test(n.address)); return a ? `http://${a.address}:${PORT}` : null; }
 function hpFx(room, id, d) { const e = Battle.ent(room, id), p = e && Battle.spot(room, e); if (p && d) Battle.fx(room, d < 0 ? { k: 'burst', id, ...p, style: 'slash', dmg: -d } : { k: 'heal', id, ...p, amount: d }); }
 // ความสามารถพิเศษของมอนสเตอร์ ใส่เฉพาะช่องที่มีค่า จะได้ไม่บวม
+const cleanBeast = (d) => ({
+    name: str(d?.name, 60) || 'มอนสเตอร์', icon: str(d?.icon, 32) || 'goblin-head', img: Images.has(d?.img) ? d.img : null, look: cleanLook(d?.look),
+    hp: int(d?.hp, 1, 99999, 10), ac: int(d?.ac, 0, 40, 10), atk: int(d?.atk, -10, 30, 0), dmg: validExpr(d?.dmg) || '1d6', initMod: int(d?.initMod, -10, 20, 0), ...bodyStats(d),
+    xp: int(d?.xp, 0, 1e7, 0), gold: int(d?.gold, 0, 1e7, 0), notes: str(d?.notes, 500), where: (Array.isArray(d?.where) ? d.where : []).map(w => str(w, 20)).slice(0, 12), ...beastX(d),
+    loot: Array.isArray(d?.loot) ? d.loot.slice(0, 20).map(l => ({ ...cleanItem(l), qty: int(l.qty, 1, 999, 1) })) : [],
+});
+// ของที่ DM สร้างเอง = ชื่อไม่ตรงกับของที่มากับเกม และไม่ได้มาจากชุดเสริมของคนอื่น
+function ownStuff(u) {
+    const shop = defaultShop(), names = (l, k) => new Set(l.map(x => x[k])), B = names(defaultBestiary(shop).concat(Monsters.list), 'name'), C = names(Spells.DEFAULTS.concat(Spells.BOOK), 'n'), I = names(shop, 'name'), bare = (l) => l.map(({ id, addon, ...x }) => x);
+    return { beasts: bare(u.bestiary.filter(x => !x.addon && !B.has(x.name))), spells: bare(u.spells.filter(x => !x.addon && !C.has(x.n))), items: bare(u.shop.filter(x => !x.addon && !I.has(x.name))) };
+}
 function beastX(d) {
     const o = {}; if (!d) return o; const types = (a) => (Array.isArray(a) ? a : []).filter(t => Rules.TYPES[t]).slice(0, 13), put = (k, v) => { if (Array.isArray(v) ? v.length : v) o[k] = v; };
     put('lv', Math.max(0, Math.min(30, +d.lv || 0))); put('kind', str(d.kind, 20)); if (Array.isArray(d.st) && d.st.length === 6) o.st = d.st.map(v => int(v, -5, 15, 0)); put('sv', (Array.isArray(d.sv) ? d.sv : []).filter(s => STATS.includes(s)));
-    put('dt', Rules.TYPES[d.dt] ? d.dt : ''); const multi = int(d.multi, 1, 5, 1); if (multi > 1) o.multi = multi; for (const k of ['res', 'vul', 'imm', 'regenStop']) put(k, types(d[k])); put('immS', (Array.isArray(d.immS) ? d.immS : []).map(s => str(s, 30)).filter(Boolean).slice(0, 15));
+    put('dt', Rules.TYPES[d.dt] ? d.dt : ''); const multi = int(d.multi, 1, 5, 1); if (multi > 1) o.multi = multi; for (const k of ['res', 'vul', 'imm', 'regenStop']) put(k, types(d[k])); for (const k of ['boom', 'aura']) if (d[k] && typeof d[k] === 'object') { const q = d[k], a = { n: str(q.n, 40), dmg: validExpr(q.dmg), dt: Rules.TYPES[q.dt] ? q.dt : '', save: STATS.includes(q.save) ? q.save : '', dc: int(q.dc, 0, 30, 0), status: str(q.status, 40), rounds: int(q.rounds, 0, 20, 0), ...(k === 'aura' ? { r: int(q.r, 5, 60, 5) } : {}) }; if (a.dmg || a.status) o[k] = a; } put('th', validExpr(d.th)); if (o.th) put('tht', Rules.TYPES[d.tht] ? d.tht : ''); put('immS', (Array.isArray(d.immS) ? d.immS : []).map(s => str(s, 30)).filter(Boolean).slice(0, 15));
     put('tr', (Array.isArray(d.tr) ? d.tr : []).filter(k => Rules.TRAITS[k])); put('regen', int(d.regen, 0, 100, 0)); put('leg', int(d.leg, 0, 5, 0)); put('la', int(d.la, 0, 5, 0)); put('dc', int(d.dc, 0, 30, 0)); if (d.ally) o.ally = true;
     if (d.on && typeof d.on === 'object') { const q = d.on, on = { n: str(q.n, 60), dmg: validExpr(q.dmg), dt: Rules.TYPES[q.dt] ? q.dt : '', save: STATS.includes(q.save) ? q.save : '', dc: int(q.dc, 0, 30, 0), half: !!q.half, status: str(q.status, 40), rounds: int(q.rounds, 0, 100, 0), re: !!q.re, push: int(q.push, 0, 6, 0), drain: !!q.drain }; if (on.dmg || on.status || on.push || on.drain) o.on = on; }
     put('moves', (Array.isArray(d.moves) ? d.moves : []).slice(0, 6).map(q => ({ ...Battle.cleanSpell(q), id: /^[a-z0-9]{1,20}$/i.test(q.id || '') ? q.id : uid('mv'), rc: int(q.rc, 0, 9, 0), lvl: 1, cost: 0 }))); return o;
@@ -491,14 +521,14 @@ function cleanLook(d) { return d && typeof d === 'object' ? { img: Images.has(d.
 function gainXp(room, k, n) {
     const ch = U(k)?.character; if (!ch) return; ch.lvl ??= levelFromXp(ch.xp || 0); ch.xp = Math.max(0, (ch.xp || 0) + n); const to = levelFromXp(ch.xp); let hp = 0, sp = 0, pick = 0; const from = ch.lvl;
     while (ch.lvl < to) { ch.lvl++; const g = Rules.gainAt(ch); hp += g.hp; sp += g.sp; pick += Rules.picksAt(ch.lvl); if (ch.hd !== undefined) ch.hd++; } if (to === from || to < from) return;
-    ch.maxHp += hp; ch.hp = ch.hp > 0 ? ch.hp + hp : 0; ch.maxSp += sp; ch.sp += sp; ch.pick = (ch.pick || 0) + pick; const fresh = Spells.known(ch, U(room.dm)?.spells || []).filter(s => s.lvl > from && s.lvl <= to).map(s => s.n);
+    ch.maxHp += hp; ch.hp = ch.hp > 0 ? ch.hp + hp : 0; ch.maxSp += sp; ch.sp += sp; ch.pick = (ch.pick || 0) + pick; const fresh = Spells.known(ch, spellsOf(U(room.dm))).filter(s => s.lvl > from && s.lvl <= to).map(s => s.n);
     addLog(room, { kind: 'loot', text: `🌟 ${ch.name} เลเวลอัป! เป็นเลเวล ${to}`, lines: [`HP +${hp} SP +${sp}`, Rules.attacks(ch, to) > Rules.attacks(ch, from) && `โจมตีได้ ${Rules.attacks(ch, to)} ครั้งต่อเทิร์น`, fresh.length && `ท่าใหม่: ${fresh.join(', ')}`, pick && 'เลือกพรสวรรค์หรือค่าพลังได้แล้ว'].filter(Boolean) }); Battle.levelUp(room, k);
 }
 // พัก: จริงจังใช้ลูกเต๋าชีวิตฟื้น HP ตอนพักสั้น สบาย ๆ ฟื้น 30% เหมือนเดิม
 function rest(room, long) {
-    const lines = []; for (const k of room.members) {
+    const near = Battle.split(room) ? Battle.crew(room, Battle.scene(room)) : [], lines = []; for (const k of near.length ? near : room.members) {      // แยกกันอยู่: พักเฉพาะคนที่แมพนี้
         const ch = U(k)?.character; if (!ch) continue; const lvl = levelFromXp(ch.xp || 0), before = ch.hp;
-        if (long) { ch.hp = ch.maxHp; ch.sp = ch.maxSp; ch.hd = lvl; delete ch.used; delete ch.thp; const ex = Rules.exhaustion(ch.statuses); ch.statuses = ch.statuses.filter(s => !/หมดสติ|Unconscious|Exhaustion|เหนื่อยล้า/.test(s)); if (ex > 1) ch.statuses.push(Rules.exhaustName(ex - 1)); if (Rules.hasFeat(ch, 'lucky')) ch.insp = true; }
+        if (long) { const half = Battle.House.on(room, 'gritty') ? .5 : 1; ch.hp = Math.min(ch.maxHp, Math.max(0, ch.hp) + Math.ceil(ch.maxHp * half)); ch.sp = Math.min(ch.maxSp, ch.sp + Math.ceil(ch.maxSp * half)); Battle.House.heals(ch); ch.hd = lvl; delete ch.used; delete ch.thp; const ex = Rules.exhaustion(ch.statuses); ch.statuses = ch.statuses.filter(s => !/หมดสติ|Unconscious|Exhaustion|เหนื่อยล้า/.test(s)); if (ex > 1) ch.statuses.push(Rules.exhaustName(ex - 1)); if (Rules.hasFeat(ch, 'lucky')) ch.insp = true; }
         else {
             const wasDown = ch.hp <= 0; if (room.casual || wasDown) ch.hp = Math.min(ch.maxHp, ch.hp + Math.max(1, Math.floor(ch.maxHp * 0.3)));
             if (!room.casual) { ch.hd ??= lvl; const die = Rules.hitDie(ch), con = mod(ch.stats.CON), avg = Math.max(1, die / 2 + .5 + con); let n = 0; while (ch.hd > 0 && ch.maxHp - ch.hp >= avg) { ch.hp = Math.min(ch.maxHp, ch.hp + Math.max(1, rand(die) + con)); ch.hd--; n++; } if (n) lines.push(`${ch.name} ใช้ลูกเต๋าชีวิต ${n} ลูก HP ${before} → ${ch.hp} (เหลือ ${ch.hd} ลูก)`); }
@@ -506,19 +536,19 @@ function rest(room, long) {
         }
         ch.deathSaves = { s: 0, f: 0 };
     }
-    const head = long ? '🌙 พักยาว (Long Rest) — ฟื้นฟู HP/SP เต็ม' : room.casual ? '🔥 พักสั้น (Short Rest) — ฟื้นฟู 30% HP/SP' : '🔥 พักสั้น (Short Rest) — ใช้ลูกเต๋าชีวิตฟื้น HP และฟื้น SP 30%'; if (lines.length) addLog(room, { kind: 'loot', text: head, lines }); else sys(room, head, 'good');
+    const head = long ? Battle.House.on(room, 'gritty') ? '🌙 พักยาวหนึ่งคืน HP กับ SP ฟื้นครึ่งหนึ่ง' : '🌙 พักยาวหนึ่งคืน HP กับ SP เต็ม' : room.casual ? '🔥 พักสั้น HP กับ SP ฟื้น 30%' : '🔥 พักสั้น ใช้ลูกเต๋าชีวิตฟื้น HP และ SP ฟื้น 30%'; if (lines.length) addLog(room, { kind: 'loot', text: head, lines }); else sys(room, head, 'good'); Battle.fx(room, { k: 'scene', name: long ? 'เช้าแล้ว ทุกคนหายดี' : 'พักหายใจ ค่อยยังชั่ว' });
 }
 // เริ่มสู้ surprise: 'party' = ปาร์ตี้ไม่ทันตั้งตัว 'foes' = ศัตรูไม่ทันตั้งตัว (ทอยลำดับแบบเสียเปรียบ)
-function startFight(room, surprise) {
-    const at = Battle.scene(room), busy = Battle.fightScene(room); if (busy && busy !== at) return `กำลังสู้กันอยู่ที่ "${busy.name}" จบที่นั่นก่อน`; const lines = [], who = Battle.crew(room, at); if (!who.length && Battle.split(room)) return 'ไม่มีผู้เล่นอยู่ที่แมพนี้'; room.combat.order = [];
+function startFight(room, surprise, list) {
+    const at = Battle.scene(room), lines = [], who = Battle.crew(room, at); if (!who.length && Battle.split(room)) return 'ไม่มีผู้เล่นอยู่ที่แมพนี้'; room.combat.order = [];
     for (const k of who) { const r = rollInitPlayer(room, k, surprise === 'party'); room.combat.order.push({ type: 'player', id: k }); lines.push(`${displayName(k)}: ${r.v}`); }
-    for (const m of Battle.encounter(room)) { const r = rollInitMonster(m, surprise === 'foes'); room.combat.order.push({ type: 'monster', id: m.id }); lines.push(Battle.seenByParty(room, 'm:' + m.id) ? `${gl(m.icon)}${m.name}: ${r.v}` : `❔ ???: ${r.v}`); if (m.leg) m.legLeft = m.leg; if (m.la) m.laLeft = m.la; delete m.cd; }
+    for (const m of list || Battle.encounter(room)) { const r = rollInitMonster(m, surprise === 'foes'); room.combat.order.push({ type: 'monster', id: m.id }); lines.push(Battle.seenByParty(room, 'm:' + m.id) ? `${gl(m.icon)}${m.name}: ${r.v}` : `❔ ???: ${r.v}`); if (m.leg) m.legLeft = m.leg; if (m.la) m.laLeft = m.la; delete m.cd; }
     if (!room.combat.order.length) return 'ยังไม่มีใครในห้องให้ต่อสู้'; Object.assign(room.combat, { active: true, sceneId: at.id, round: 1, turn: 0, dodge: {}, reacted: {}, ready: {}, helped: {} }); room.combat.order.sort((a, b) => initFor(room, b) - initFor(room, a)); room.action = null;
-    addLog(room, { kind: 'loot', text: `⚔️ เริ่มการต่อสู้! ทอย Initiative${surprise === 'party' ? ' (ปาร์ตี้ไม่ทันตั้งตัว)' : surprise === 'foes' ? ' (ศัตรูไม่ทันตั้งตัว)' : ''}`, lines }); Battle.fx(room, { k: 'combat' }); Battle.turnStart(room, room.combat.order[0]);
+    addLog(room, { kind: 'loot', text: `⚔️ เริ่มการต่อสู้! ทอยลำดับการเล่น${surprise === 'party' ? ' (ปาร์ตี้ไม่ทันตั้งตัว)' : surprise === 'foes' ? ' (ศัตรูไม่ทันตั้งตัว)' : ''}`, lines }); Battle.fx(room, { k: 'combat' }); Battle.House.muster(room); Battle.turnStart(room, room.combat.order[0]);
 }
-const Battle = require('./battle.js')({ db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, effectiveAC, cleanItem, addToInv, addLog, sys, emitRoll, setPlayerHp, displayName, broadcast, socketsIn, advanceTurn, removeFromCombat, spawnMonster, gl, hasImg: Images.has, cleanLook, gainXp, onGo: (room) => { for (const s of socketsIn(room.code)) s.data.edit = null; } });
-const Play = require('./freeplay.js')({ db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, addLog, sys, emitRoll, displayName, onCall: (room, c) => Stories.onCall(room, c) }, Battle);
-const Stories = require('./stories.js')({ U, uid, int, str, rand, validExpr, rollExpr, levelFromXp, cleanItem, addToInv, addLog, sys, displayName, spawnMonster, startFight, gainXp, rest, defaultShop, defaultBestiary, stockShop, addToCombat, removeFromCombat, XP_TABLE }, Battle, Play);
+const Battle = require('./battle.js')({ beastsOf, spellsOf, db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, effectiveAC, cleanItem, addToInv, addLog, sys, emitRoll, setPlayerHp, displayName, broadcast, socketsIn, advanceTurn, removeFromCombat, spawnMonster, gl, hasImg: Images.has, cleanLook, gainXp, onGo: (room) => { for (const s of socketsIn(room.code)) s.data.edit = null; } });
+const Play = require('./freeplay.js')({ spellsOf, db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, addLog, sys, emitRoll, tellAll, displayName, onCall: (room, c) => Stories.onCall(room, c) }, Battle);
+const Stories = require('./stories.js')({ beastsOf, U, uid, int, str, rand, validExpr, rollExpr, levelFromXp, cleanItem, addToInv, addLog, sys, displayName, spawnMonster, startFight, gainXp, rest, defaultShop, defaultBestiary, stockShop, addToCombat, removeFromCombat, XP_TABLE }, Battle, Play);
 
 const NAME_OK = /^[A-Za-z0-9_฀-๿]{3,24}$/;
 const netView = () => { const t = tunnel?.state || { on: false, state: 'off' }; return { ...t, weak: weakDm() }; };
@@ -541,6 +571,9 @@ function missed(k, max, hold) { const t = Date.now(), v = tries.get(k); if (!v |
 
 // ---------------------------------------------------------------- sockets
 io.on('connection', (socket) => {
+    // ข้อความผิดรูปแบบจากใครก็ตามต้องไม่ทำให้เกมของทุกโต๊ะล่ม: ตอบว่าข้อมูลไม่ถูกต้องแล้วเล่นต่อ
+    const rawOn = socket.on.bind(socket), bad = (ev, args, e) => { console.error(`[${ev}]`, e?.stack || e); const cb = args.at(-1); if (typeof cb === 'function') cb({ error: 'ข้อมูลไม่ถูกต้อง' }); };
+    socket.on = (ev, fn) => rawOn(ev, (...args) => { if (args[0] === null) args[0] = {}; try { const r = fn(...args); if (r?.catch) r.catch(e => bad(ev, args, e)); } catch (e) { bad(ev, args, e); } });
     const me = () => U(socket.data.user);
     const ok = (cb, data = {}) => typeof cb === 'function' && cb({ ok: true, ...data });
     const fail = (cb, error) => typeof cb === 'function' && cb({ error });
@@ -661,9 +694,8 @@ io.on('connection', (socket) => {
         const room = db.rooms[code] = {
             code, name: str(name, 50) || `ห้องของ ${u.username}`, dm: u.key, createdAt: Date.now(),
             members: [], init: {}, monsters: [],
-            combat: { active: false, round: 1, turn: 0, order: [] },
             event: null, shopOpen: false, lockTurns: true, logs: [], casual: true,      // ห้องใหม่เริ่มที่โหมดสบาย ๆ DM เปลี่ยนได้ตลอด
-        };
+        }; Battle.hydrate(room);
         sys(room, `🏰 ${u.username} (DM) สร้างห้อง "${room.name}"`);
         enter(room, cb);
     });
@@ -677,7 +709,7 @@ io.on('connection', (socket) => {
             if (room.members.length >= MAX_PLAYERS) return fail(cb, `ห้องนี้เต็มแล้ว (ผู้เล่นสูงสุด ${MAX_PLAYERS} คน)`);
             room.members.push(u.key);
             sys(room, `🛡️ ${u.character.name} เข้าร่วมปาร์ตี้`, 'good');
-            if (Battle.fight(room).active) { rollInitPlayer(room, u.key); addToCombat(room, 'player', u.key); }
+            if (Battle.fightOf(room, u.key).active) { rollInitPlayer(room, u.key); addToCombat(room, 'player', u.key); }
         }
         enter(room, cb);
     });
@@ -721,18 +753,19 @@ io.on('connection', (socket) => {
         const isDM = room.dm === u.key;
         if (!isDM && !room.members.includes(u.key)) return fail(cb, 'คุณไม่ได้อยู่ในห้องนี้');
 
-        const inFight = room.combat.active && Battle.fightScene(room)?.id === Battle.whereIs(room, u.key);
+        const war = Battle.fightOf(room, u.key), inFight = war.active;
         if (!isDM && room.lockTurns && inFight && !room.event) {
-            const cur = room.combat.order[room.combat.turn];
+            const cur = war.order[war.turn];
             if (!cur || cur.type !== 'player' || cur.id !== u.key)
                 return fail(cb, `ยังไม่ถึงตาของคุณ (ตาของ ${cur ? (cur.type === 'player' ? displayName(cur.id) : room.monsters.find(m => m.id === cur.id)?.name) : '-'})`);
         }
 
+        if (p.purpose === 'init' && !isDM) p = { ...p, expr: undefined, sides: 20, count: 1, mod: int(p.mod, -5, 15, 0) };      // ทอยลำดับเองได้ แต่ใช้สูตรอื่นไม่ได้
         if (p.purpose === 'death' && !isDM) {
             const ds = u.character?.deathSaves || {};
-            if (u.character?.hp > 0) return fail(cb, 'คุณยังไม่ล้ม ไม่ต้องทอย Death Save');
+            if (u.character?.hp > 0) return fail(cb, 'คุณยังไม่ล้ม ไม่ต้องทอยรอดตาย');
             if (ds.f >= 3 || ds.s >= 3) return fail(cb, ds.f >= 3 ? 'ตัวละครเสียชีวิตแล้ว' : 'อาการคงที่แล้ว ไม่ต้องทอยเพิ่ม');
-            if (inFight && room.combat.res?.death) return fail(cb, 'เทิร์นนี้ทอย Death Save ไปแล้ว');
+            if (inFight && war.res?.death) return fail(cb, 'เทิร์นนี้ทอยรอดตายไปแล้ว');
         }
         let res;
         const reason = str(p.reason, 80);
@@ -768,21 +801,21 @@ io.on('connection', (socket) => {
         // death save
         if (p.purpose === 'death' && !isDM && u.character && u.character.hp <= 0 && single20) {
             const ch = u.character; const v = kept[0].v;
-            if (room.combat.res) room.combat.res.death = true;
-            if (v === 20) { setPlayerHp(room, u.key, 1); entry.note = 'NAT 20! ฟื้นขึ้นมาพร้อม 1 HP'; }
-            else if (v === 1) { ch.deathSaves.f = Math.min(3, ch.deathSaves.f + 2); entry.note = 'NAT 1! ล้มเหลว 2 ครั้ง'; }
+            if (inFight && war.res) war.res.death = true;
+            if (v === 20) { setPlayerHp(room, u.key, 1); entry.note = 'ฟื้นขึ้นมาพร้อม 1 HP!'; Battle.moment(room, u.key, '20'); }
+            else if (v === 1) { ch.deathSaves.f = Math.min(3, ch.deathSaves.f + 2); entry.note = 'นับเป็นพลาด 2 ครั้ง'; }
             else if (v >= 10) { ch.deathSaves.s = Math.min(3, ch.deathSaves.s + 1); entry.note = 'สำเร็จ'; }
             else { ch.deathSaves.f = Math.min(3, ch.deathSaves.f + 1); entry.note = 'ล้มเหลว'; }
-            if (ch.deathSaves.s >= 3) { entry.note += ' — อาการคงที่แล้ว (Stable)'; }
-            if (ch.deathSaves.f >= 3) { entry.note += ' — เสียชีวิต ☠️'; }
-            entry.reason = 'Death Save';
+            if (ch.deathSaves.s >= 3) { entry.note += ' อาการคงที่แล้ว'; }
+            if (ch.deathSaves.f >= 3) { entry.note += ' เสียชีวิต'; }
+            entry.reason = 'ทอยรอดตาย';
         }
         // initiative
         if (p.purpose === 'init') {
             if (monster) { monster.initiative = res.total; }
             else if (!isDM) room.init[u.key] = res.total;
-            if (room.combat.active) sortOrderKeepCurrent(room);
-            entry.reason = entry.reason || 'Initiative';
+            for (const s of Battle.fights(room)) Battle.on(room, s.id, () => sortOrderKeepCurrent(room));
+            entry.reason = entry.reason || 'ลำดับการเล่น';
         }
         addLog(room, entry);
         emitRoll(room, entry);
@@ -813,28 +846,31 @@ io.on('connection', (socket) => {
             case 'shopName': u.shopName = str(item?.name, 60) || 'ร้านค้าของพ่อค้า'; break;
             case 'sellRate': u.sellRate = Math.max(0, Math.min(1, Number(item?.rate) || 0)); break;
             case 'beastSave': {
-                const b = {
-                    name: str(item?.name, 60) || 'มอนสเตอร์', icon: str(item?.icon, 32) || 'goblin-head',
-                    img: Images.has(item?.img) ? item.img : null, look: cleanLook(item?.look),
-                    hp: int(item?.hp, 1, 99999, 10), ac: int(item?.ac, 0, 40, 10), atk: int(item?.atk, -10, 30, 0),
-                    dmg: validExpr(item?.dmg) || '1d6', initMod: int(item?.initMod, -10, 20, 0), ...bodyStats(item),
-                    xp: int(item?.xp, 0, 1e7, 0), gold: int(item?.gold, 0, 1e7, 0), notes: str(item?.notes, 500), where: (Array.isArray(item?.where) ? item.where : []).map(w => str(w, 20)).slice(0, 12), ...beastX(item),
-                    loot: Array.isArray(item?.loot) ? item.loot.slice(0, 20).map(l => ({ ...cleanItem(l), qty: int(l.qty, 1, 999, 1) })) : [],
-                };
-                const ex = u.bestiary.find(i => i.id === item?.id);
-                if (ex) u.bestiary[u.bestiary.indexOf(ex)] = { id: ex.id, ...b }; else u.bestiary.push({ id: id = uid('b'), ...b });
+                const b = cleanBeast(item);
+                const ex = u.bestiary.find(i => i.id === item?.id), lib = !ex && LIB.beasts.find(i => i.id === item?.id);
+                if (ex) u.bestiary[u.bestiary.indexOf(ex)] = { id: ex.id, ...b }; else if (lib) { u.cut = [...new Set([...(u.cut || []), lib.id])]; u.bestiary.push({ id: lib.id, ...b }); } else u.bestiary.push({ id: id = uid('b'), ...b });
                 break;
             }
             case 'spellSave': {
-                const sp = Battle.cleanSpell(item || {}); const ex = u.spells.find(i => i.id === item?.id);
-                if (ex) Object.assign(ex, sp); else if (u.spells.length >= 400) return fail(cb, 'คาถาเยอะเกินไป'); else u.spells.push({ id: id = uid('sp'), ...sp });
+                const sp = Battle.cleanSpell(item || {}); const ex = u.spells.find(i => i.id === item?.id), lib = !ex && LIB.spells.find(i => i.id === item?.id);
+                if (ex) u.spells[u.spells.indexOf(ex)] = { id: ex.id, ...(ex.book ? { book: true } : {}), ...sp }; else if (lib) { u.cut = [...new Set([...(u.cut || []), lib.id])]; u.spells.push({ id: lib.id, book: true, ...sp }); } else if (u.spells.length >= 800) return fail(cb, 'คาถาเยอะเกินไป'); else u.spells.push({ id: id = uid('sp'), ...sp });
                 break;
             }
-            case 'spellDelete': u.spells = u.spells.filter(i => i.id !== item?.id); break;
-            case 'beastDelete': u.bestiary = u.bestiary.filter(i => i.id !== item?.id); break;
+            case 'spellDelete': case 'beastDelete': { const k = op === 'spellDelete' ? 'spells' : 'bestiary', lib = LIB[k === 'spells' ? 'spells' : 'beasts']; u[k] = u[k].filter(i => i.id !== item?.id); if (lib.some(i => i.id === item?.id)) u.cut = [...new Set([...(u.cut || []), item.id])]; break; }
+            // ชุดเสริม: แบ่งของที่ DM สร้างเองเป็นไฟล์ รับของคนอื่นเข้ามา และถอดออกทั้งชุดได้
+            case 'packOut': return ok(cb, { pack: ownStuff(u) });
+            case 'packIn': {
+                const l = (k) => (Array.isArray(item?.[k]) ? item[k] : []).filter(x => x && typeof x === 'object').slice(0, 300), tag = uid('pk'), n = [0, 0, 0]; if (!l('beasts').length && !l('spells').length && !l('items').length) return fail(cb, 'ไฟล์นี้ไม่มีมอนสเตอร์ คาถา หรือของ'); if ((u.addons || []).length >= 40) return fail(cb, 'ใส่ชุดเสริมได้ไม่เกิน 40 ชุด');
+                if (u.bestiary.length + l('beasts').length > 1000 || u.spells.length + l('spells').length > 800 || u.shop.length + l('items').length > 600) return fail(cb, 'คลังเต็มแล้ว ลบของที่ไม่ใช้ก่อน'); const same = (list, name, k) => list.some(x => x[k] === name);
+                for (const x of l('beasts')) { const b = cleanBeast(x); if (same(u.bestiary, b.name, 'name')) continue; u.bestiary.push({ id: uid('b'), ...b, addon: tag }); n[0]++; }
+                for (const x of l('spells')) { const q = Battle.cleanSpell(x); if (same(u.spells, q.n, 'n')) continue; u.spells.push({ id: uid('sp'), ...q, addon: tag }); n[1]++; }
+                for (const x of l('items')) { const q = cleanItem(x); if (same(u.shop, q.name, 'name')) continue; u.shop.push({ id: uid('s'), ...q, stock: int(x.stock, -1, 1e6, -1), addon: tag }); n[2]++; }
+                if (!n.some(Boolean)) return fail(cb, 'มีทุกอย่างในชุดนี้อยู่แล้ว'); (u.addons = u.addons || []).push({ id: tag, name: str(item.name, 50) || 'ชุดเสริม', n }); id = tag; break;
+            }
+            case 'packDel': { const p = (u.addons || []).find(x => x.id === item?.id); if (!p) return fail(cb, 'ไม่พบชุดเสริมนี้'); for (const k of ['bestiary', 'spells', 'shop']) u[k] = u[k].filter(x => x.addon !== p.id); u.addons = u.addons.filter(x => x !== p); break; }
             default: return fail(cb, 'คำสั่งไม่ถูกต้อง');
         }
-        save(); broadcastRoomsOfDm(u.key); ok(cb, { id });
+        save(); broadcastRoomsOfDm(u.key); ok(cb, { id, addons: u.addons || [] });
     });
 
     // ===== ROOM ACTIONS =====
@@ -874,7 +910,8 @@ io.on('connection', (socket) => {
             }
             case 'KICK': {
                 const k = p.key; if (!room.members.includes(k)) return fail(cb, 'ไม่พบผู้เล่น');
-                room.members = room.members.filter(x => x !== k);
+                Battle.quit(room, k); room.members = room.members.filter(x => x !== k); const gone = U(k)?.character; if (gone) Battle.dropStatus(gone, /./, true);
+                for (const c of room.calls || []) if (c.who && k in c.who) { delete c.who[k]; Stories.onCall(room, c); } room.calls = (room.calls || []).filter(c => Object.keys(c.who || {}).length);
                 removeFromCombat(room, 'player', k); delete room.init[k]; if (room.haggles) delete room.haggles[k];
                 for (const s of socketsIn(room.code)) if (s.data.user === k) { s.emit('kicked'); s.leave('room:' + room.code); s.data.room = null; }
                 sys(room, `🚪 ${displayName(k)} ถูกเชิญออกจากห้อง`, 'bad');
@@ -930,7 +967,7 @@ io.on('connection', (socket) => {
             // ---------- monsters
             case 'SUMMON': {
                 const n = int(p.count, 1, 12, 1);
-                let tpl = p.beastId ? dmU.bestiary.find(b => b.id === p.beastId) : p.custom;
+                let tpl = p.beastId ? beastsOf(dmU).find(b => b.id === p.beastId) : p.custom;
                 if (!need(tpl, 'ไม่พบข้อมูลมอนสเตอร์')) return;
                 const near = p.x !== undefined ? { x: Math.round(+p.x || 0), y: Math.round(+p.y || 0) } : null;
                 const where = p.scene ? room.scenes.find(s => s.id === p.scene) : null, quiet = !Battle.occupied(room, where || Battle.scene(room));
@@ -945,12 +982,12 @@ io.on('connection', (socket) => {
                     const d = int(p.hpDelta, -99999, 99999, 0);
                     m.hp = Math.max(0, Math.min(m.maxHp, m.hp + d));
                     hpFx(room, 'm:' + m.id, d);
-                    if (m.hp === 0 && !m.down) { m.down = true; sys(room, `⚔️ ${m.name} ถูกปราบแล้ว!`, 'gold'); }
+                    if (m.hp === 0 && !m.down) { m.down = true; Battle.note(room, 'm:' + m.id, `⚔️ ${m.name} ถูกปราบแล้ว!`, 'gold'); Battle.victory(room); }
                     else if (m.hp > 0) m.down = false;
-                    if (d && m.hp > 0) sys(room, `${d < 0 ? '💥' : '💚'} ${m.name} ${d < 0 ? 'ได้รับดาเมจ ' + (-d) : 'ฟื้นฟู ' + d}`, d < 0 ? 'info' : 'bad');
+                    if (d && m.hp > 0) Battle.note(room, 'm:' + m.id, `${d < 0 ? '💥' : '💚'} ${m.name} ${d < 0 ? 'ได้รับดาเมจ ' + (-d) : 'ฟื้นฟู ' + d}`, d < 0 ? 'info' : 'bad');
                 }
                 if (p.reveal !== undefined) m.revealHp = !!p.reveal;
-                if (p.ally !== undefined && !!p.ally !== !!m.ally) { if (p.ally) { m.ally = true; removeFromCombat(room, 'monster', m.id); } else { delete m.ally; if (Battle.fightScene(room) && [undefined, Battle.fightScene(room)].includes(Battle.homeOf(room, 'm:' + m.id) || undefined)) addToCombat(room, 'monster', m.id); } sys(room, p.ally ? `🤝 ${m.name} อยู่ฝ่ายเดียวกับปาร์ตี้` : `⚔️ ${m.name} กลายเป็นศัตรู`, p.ally ? 'good' : 'bad'); }
+                if (p.ally !== undefined && !!p.ally !== !!m.ally) { if (p.ally) { m.ally = true; removeFromCombat(room, 'monster', m.id); } else { delete m.ally; addToCombat(room, 'monster', m.id); } Battle.note(room, 'm:' + m.id, p.ally ? `🤝 ${m.name} อยู่ฝ่ายเดียวกับปาร์ตี้` : `⚔️ ${m.name} กลายเป็นศัตรู`, p.ally ? 'good' : 'bad'); }
                 if (p.addStatus) { const s = str(p.addStatus, 40); if (s && Battle.addStatus({ type: 'monster', obj: m }, s) === false) return fail(cb, `${m.name} มีภูมิคุ้มกันสถานะนี้`); }
                 if (p.removeStatus) m.statuses = m.statuses.filter(s => s !== p.removeStatus);
                 if (p.ac !== undefined) m.ac = int(p.ac, 0, 40, m.ac);
@@ -984,16 +1021,17 @@ io.on('connection', (socket) => {
                 break;
             }
             // ---------- combat
-            case 'COMBAT_START': { const er = startFight(room, ['party', 'foes'].includes(p.surprise) ? p.surprise : null); if (er) return fail(cb, er); break; }
+            case 'COMBAT_START': { let list = null; if (!room.combat.active) { room.event = null; const at = Battle.scene(room), tk = (m) => at?.tokens['m:' + m.id], foes = room.monsters.filter(m => !m.down && !m.ally && tk(m)), pc = room.members.map(k => at?.tokens['p:' + k]).filter(Boolean), tale = room.story && !room.story.over && at?.tale; if (tale) { const by = Battle.encounter(room); list = foes.filter(m => !tk(m).hidden || by.includes(m)); } if (foes.length && foes.every(m => tk(m).hidden)) { const near = foes.filter(m => pc.some(t => Math.max(Math.abs(t.x - tk(m).x), Math.abs(t.y - tk(m).y)) <= 12)); list = tale || !near.length ? foes : near; for (const m of list) delete tk(m).hidden; Battle.touch(room); sys(room, 'ศัตรูที่ซ่อนอยู่โผล่ออกมาแล้ว!', 'bad'); } } const er = startFight(room, ['party', 'foes'].includes(p.surprise) ? p.surprise : null, list); if (er) return fail(cb, er); break; }
             case 'COMBAT_NEXT': case 'COMBAT_PREV': advanceTurn(room, t === 'COMBAT_NEXT' ? 1 : -1); break;
             case 'END_TURN': {
                 const cur = room.combat.order[room.combat.turn];
                 if (!need(room.combat.active, 'ยังไม่ได้เริ่มการต่อสู้')) return;
-                if (!need(isDM || (cur?.type === 'player' && cur.id === u.key), 'ยังไม่ถึงตาของคุณ')) return;
+                if (!need(isDM || (cur?.type === 'player' && cur.id === u.key), 'ยังไม่ถึงตาของคุณ')) return; const at1 = room.action;
+                if (!need(isDM || !at1 || at1.stage === 'done' || at1.actor.type !== 'player' || at1.actor.id !== u.key, 'ทอยที่ค้างอยู่ให้เสร็จก่อน แล้วค่อยจบเทิร์น')) return;
                 advanceTurn(room, 1);
                 break;
             }
-            case 'COMBAT_END': Battle.combatEnd(room); room.combat = { active: false, round: 1, turn: 0, order: [] }; room.action = null; sys(room, '🕊️ การต่อสู้สิ้นสุดลง'); break;
+            case 'COMBAT_END': { const T = room.story, foe = room.combat.order.filter(o => o.type === 'monster'); const at = Battle.scene(room); if (T?.done && room.combat.active && at.id === (T.maps?.[T.at] || room.sceneId) && foe.every(o => room.monsters.find(m => m.id === o.id)?.down ?? true) && foe.length) T.done['won.' + T.at] = 1; room.event = null; } Battle.endFight(room); break;
 
             case 'SET_INIT': {
                 const v = int(p.value, -20, 99, 0);
@@ -1002,7 +1040,7 @@ io.on('connection', (socket) => {
                 break;
             }
             // ---------- scene
-            case 'SET_EVENT': room.event = { name: str(p.name, 80) || 'เหตุการณ์', desc: str(p.desc, 600), img: Images.has(p.img) ? p.img : null }; addLog(room, { kind: 'event', text: room.event.name, desc: room.event.desc }); break;
+            case 'SET_EVENT': room.event = { name: str(p.name, 80) || 'เหตุการณ์', desc: str(p.desc, 600), img: Images.has(p.img) ? p.img : null, t: Date.now() }; addLog(room, { kind: 'event', text: room.event.name, desc: room.event.desc }); break;
             case 'CLEAR_EVENT': room.event = null; sys(room, '📜 เหตุการณ์จบลง'); break;
             case 'TOGGLE_SHOP':
                 room.shopOpen = !room.shopOpen; room.haggles = {};
@@ -1079,13 +1117,14 @@ io.on('connection', (socket) => {
                 break;
             }
             case 'USE': {
-                if (!need(myCh.deathSaves.f < 3, 'ตัวละครเสียชีวิตแล้ว')) return;
+                if (!need(myCh.deathSaves.f < 3, 'ตัวละครเสียชีวิตแล้ว') || !need(myCh.hp > 0, 'หมดสติอยู่ หยิบของใช้เองไม่ได้ ให้เพื่อนช่วยก่อน')) return;
                 const it = myCh.inventory.find(i => i.uid === p.uid); if (!need(it, 'ไม่พบไอเทม')) return;
+                if (room.combat.active && Battle.House.on(room, 'oneitem')) { const r = room.combat.res; if (!need(Battle.currentId(room) === 'p:' + u.key, 'กติกาห้องนี้ใช้ของได้เฉพาะตาตัวเอง') || !need(!r?.item, 'ตานี้ใช้ของไปแล้วหนึ่งชิ้น')) return; if (r) r.item = true; }
                 const parts = [];
                 if (it.heal) { const r = rollExpr(it.heal); if (r) { const before = myCh.hp; setPlayerHp(room, u.key, myCh.hp + r.total); hpFx(room, 'p:' + u.key, myCh.hp - before); parts.push(`ฟื้นฟู HP +${myCh.hp - before} (ทอย ${it.heal} = ${r.total})`); } }
                 if (it.restoreSp) { const r = rollExpr(it.restoreSp); if (r) { const before = myCh.sp; myCh.sp = Math.min(myCh.maxSp, myCh.sp + r.total); parts.push(`ฟื้นฟู SP +${myCh.sp - before}`); } }
                 if (it.buff) { const en = Battle.ent(room, 'p:' + u.key); Battle.addStatus(en, it.buff, it.rounds); parts.push(`ได้ ${it.buff}`); }
-                if (it.cast) { const sp = (dmU.spells || []).concat(Spells.DEFAULTS).find(q => q.id === it.cast); if (!need(sp, 'ม้วนนี้อ่านไม่ออกแล้ว')) return; (myCh.cards = myCh.cards || []).push({ ...Battle.cleanSpell(sp), id: uid('cd'), custom: true, once: true, lvl: 1, cost: 0 }); parts.push(`ได้การ์ด "${sp.n}" ใช้ได้หนึ่งครั้ง`); }
+                if (it.cast) { const sp = spellsOf(dmU).concat(Spells.DEFAULTS).find(q => q.id === it.cast); if (!need(sp, 'ม้วนนี้อ่านไม่ออกแล้ว')) return; (myCh.cards = myCh.cards || []).push({ ...Battle.cleanSpell(sp), id: uid('cd'), custom: true, once: true, lvl: 1, cost: 0 }); parts.push(`ได้การ์ด "${sp.n}" ใช้ได้หนึ่งครั้ง`); }
                 removeFromInv(myCh, it.uid, 1);
                 sys(room, `${gl(it.icon)}${myCh.name} ใช้ ${it.name}${parts.length ? ' — ' + parts.join(', ') : ''}`, 'good');
                 break;
@@ -1104,7 +1143,7 @@ io.on('connection', (socket) => {
     };
     socket.on('act', (p = {}, cb) => {
         const room = db.rooms[socket.data.room], dm = room && room.dm === socket.data.user && !socket.data.watch, t = p?.type, tell = () => { for (const s of socketsIn(room.code)) if (s.data.user === room.dm && !s.data.watch) s.emit('hist', History.view(room)); };
-        if (t === 'UNDO' || t === 'REDO') { if (!dm) return fail(cb, 'คำสั่งนี้สำหรับ DM เท่านั้น'); const name = History.step(room, t === 'UNDO'); if (!name) return fail(cb, t === 'UNDO' ? 'ไม่มีอะไรให้ย้อนแล้ว' : 'ไม่มีอะไรให้ทำซ้ำ'); broadcast(room); tell(); return ok(cb, { name }); }
+        if (t === 'UNDO' || t === 'REDO') { if (!dm) return fail(cb, 'คำสั่งนี้สำหรับ DM เท่านั้น'); const name = History.step(room, t === 'UNDO'); Battle.touch(room); if (!name) return fail(cb, t === 'UNDO' ? 'ไม่มีอะไรให้ย้อนแล้ว' : 'ไม่มีอะไรให้ทำซ้ำ'); broadcast(room); tell(); return ok(cb, { name }); }
         const before = dm && History.tracks(t) ? History.shot(room, t) : null, look = room && ((dm && Stories.focus(room, t)) || Battle.focusFor(room, socket.data.user, p || {}, socket.data.edit)); if (room) Battle.on(room, look, () => onAct(p || {}, cb)); else onAct(p || {}, cb); if (before && db.rooms[room.code] && History.keep(room, t, before)) tell();
     });
 

@@ -66,8 +66,8 @@
             <input type="file" id="cr-portrait-file" accept="image/*" hidden>
           </button>
           <div class="grid2">
-            <label class="span2 keep">ชื่อตัวละคร<input id="cr-name" maxlength="60" placeholder="เช่น เป็ดไวกิ้ง"></label>
-            <div class="span2 keep"><span class="lbl">ไม่มีรูปก็เลือกตัวที่มีให้</span><div class="art-pick" id="cr-art"></div></div>
+            <label class="span2 keep">ชื่อตัวละคร<input id="cr-name" maxlength="60" placeholder="เช่น เป็ดไวกิ้ง" autocomplete="off"></label>
+            <div class="span2 keep only-more"><span class="lbl">ไม่มีรูปก็เลือกตัวที่มีให้</span><div class="art-pick" id="cr-art"></div></div>
             <label>ส่วนสูง<input id="cr-height" maxlength="60" placeholder="เช่น 175 ซม."></label>
             <label>แนวทาง<select id="cr-align"></select></label>
             <label class="span2">เรื่องราวของตัวละคร<textarea id="cr-bg" rows="4" maxlength="1500" placeholder="มาจากไหน อยากได้อะไร กลัวอะไร"></textarea></label>
@@ -75,6 +75,8 @@
             <label>ข้อเสีย<input id="cr-cons" maxlength="1500" placeholder="เช่น ใจร้อน กลัวความสูง"></label>
           </div>
         </div>
+        <div class="hero-pick" id="cr-heroes" role="group" aria-label="เลือกตัวที่ชอบ"></div>
+        <button type="button" class="link hero-more" id="cr-more"></button>
       </div>
 
       <div class="cr-step hidden" data-step-id="race">
@@ -206,6 +208,8 @@
     <div id="tell" class="tell hidden" role="status"></div>
     <div id="drop-hint" class="drop-hint hidden" aria-hidden="true"></div>
     <div id="map-zoom" class="map-zoom"></div>
+    <button id="punch" class="punch hidden" title="แตะเพื่อปิด"></button>
+    <div id="cheers" class="cheers" aria-live="polite"></div>
     <div id="map-banner" class="map-banner" aria-live="polite"></div>
   </main>
 
@@ -223,6 +227,7 @@
 
   <aside class="peek hidden" id="peek"></aside>
   <footer class="board" id="board"></footer>
+  <div class="st-undo" id="st-undo" role="toolbar" aria-label="ย้อนและทำซ้ำ"></div>
   <aside class="st-tools" id="st-tools" role="toolbar" aria-label="เครื่องมือวาดแมพ"></aside>
   <aside class="st-side" id="st-side"></aside>
   <section class="library" id="library"></section>
@@ -251,6 +256,8 @@
 <script src="icons.js"></script>
 <script src="dice-math.js"></script>
 <script src="grid.js"></script>
+<script src="paths.js"></script>
+<script src="spells-more.js"></script>
 <script src="spells.js"></script>
 <script src="rules.js"></script>
 <script src="picture.js"></script>

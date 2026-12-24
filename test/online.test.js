@@ -2,7 +2,7 @@
 process.exitCode = 1;
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto'); const { spawn } = require('child_process'); const { io } = require('socket.io-client');
 let n = 0; const pass = (t) => { n++; console.log('  ✓', t); };
-const PORT = 4700 + Math.floor(Math.random() * 90), TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'dnd-test-')), ACCOUNTS_FILE = path.join(TMP, 'accounts.json'), OLD = 'DungeonMaster2026';
+const PORT = 6900 + Math.floor(Math.random() * 90), TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'dnd-test-')), ACCOUNTS_FILE = path.join(TMP, 'accounts.json'), OLD = 'DungeonMaster2026';
 const acc = (username, role, pw) => { const salt = crypto.randomBytes(16).toString('hex'); return { username, role, salt, hash: crypto.scryptSync(pw, salt, 64).toString('hex') }; };
 const write = (gm) => fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify([acc('gm', 'dm', gm), acc('player1', 'player', 'pass-one-1'), acc('boss', 'dm', 'boss-pass')]));
 const clean = { ...process.env, PORT, ACCOUNTS_FILE }; for (const k of ['DM_PASSWORD', 'DM_USERNAME', 'NODE_ENV', 'HOST_MODE', 'RENDER']) delete clean[k];

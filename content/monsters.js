@@ -1,6 +1,6 @@
 // มอนสเตอร์และ NPC สำเร็จรูป ค่าพลังดัดแปลงและย่อจาก SRD 5.2.1 (CC-BY-4.0) ตัวที่เขียนขึ้นเองติด own: true
 // lv = ระดับความท้าทาย (CR) st = โบนัส STR DEX CON INT WIS CHA where = ธีมแมพที่เข้ากัน on = ผลเมื่อตีโดน moves = ท่าพิเศษ rc = ชาร์จคืนเมื่อทอย d6 ได้เท่านี้ขึ้นไป (9 = ครั้งเดียวต่อการต่อสู้)
-const XP = { 0: 10, .125: 25, .25: 50, .5: 100, 1: 200, 2: 450, 3: 700, 4: 1100, 5: 1800, 6: 2300, 7: 2900, 8: 3900, 9: 5000, 10: 5900, 11: 7200, 13: 10000, 15: 13000, 17: 18000, 19: 22000, 21: 33000 };
+const XP = { 0: 10, .125: 25, .25: 50, .5: 100, 1: 200, 2: 450, 3: 700, 4: 1100, 5: 1800, 6: 2300, 7: 2900, 8: 3900, 9: 5000, 10: 5900, 11: 7200, 12: 8400, 13: 10000, 14: 11500, 15: 13000, 16: 15000, 17: 18000, 18: 20000, 19: 22000, 20: 25000, 21: 33000, 22: 41000, 23: 50000, 24: 62000, 25: 75000, 26: 90000, 27: 105000, 28: 120000, 29: 135000, 30: 155000 };
 const S = { poison: 'ติดพิษ (Poisoned)', prone: 'ล้มลง (Prone)', blind: 'ตาบอด (Blinded)', bind: 'ถูกมัด (Restrained)', grab: 'ถูกจับ (Grappled)', fear: 'หวาดกลัว (Frightened)', charm: 'ถูกสะกด (Charmed)', stun: 'มึนงง (Stunned)', para: 'อัมพาต (Paralyzed)', stone: 'กลายเป็นหิน (Petrified)', burn: 'ติดไฟ (Burning)', slow: 'เชื่องช้า (Slowed)', tired: 'เหนื่อยล้า (Exhaustion)', curse: 'ถูกสาป (Cursed)', rage: 'คลั่ง (Raging)', invis: 'ล่องหน (Invisible)', regen: 'ฟื้นตัว (Regenerating)', rattle: 'เสียสมาธิ (Rattled)' };
 const UNDEAD = { imm: ['poison'], immS: ['Poisoned', 'Exhaustion'] }, BUILT = { imm: ['poison', 'psychic'], immS: ['Poisoned', 'Exhaustion', 'Frightened', 'Charmed', 'Paralyzed', 'Petrified'] };
 const list = [];
@@ -137,4 +137,6 @@ const UPGRADE = {
     'สไลม์': { kind: 'สัตว์ประหลาด', lv: .5, st: [1, -2, 3, -5, -2, -4], dt: 'acid', imm: ['acid'], res: ['ice', 'fire'], immS: ['Blinded', 'Charmed', 'Frightened', 'Prone'], where: ['cave', 'dungeon'] },
     'พ่อค้าเร่': { kind: 'คน', lv: 0, st: [0, 0, 0, 1, 1, 2], ally: true, where: ['tavern', 'forest'] },
 };
-module.exports = { list, UPGRADE, S, XP, mv, find: (name) => list.find(x => x.name === name) };
+// ชุดเพิ่ม: ครบทุกตัวใน SRD 5.2.1 และผีไทย
+const base = [...list], kit = { m, mv, breath, S, UNDEAD, BUILT }; require('./monsters-a.js')(kit); require('./monsters-b.js')(kit);
+module.exports = { base, kit, list, UPGRADE, S, XP, mv, find: (name) => list.find(x => x.name === name) };
