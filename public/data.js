@@ -118,3 +118,5 @@
   POINT_COST: { 8: 0, 9: 1, 10: 2, 11: 3, 12: 4, 13: 5, 14: 7, 15: 9 },
   MAX_PLAYERS: 8,
 };
+// อาชีพแนวอนิเมะและคนธรรมดาอยู่ใน jobs.js แทรกก่อน "กำหนดเอง" ซึ่งต้องอยู่ท้ายสุดเสมอ
+((J) => J && GAME.CLASSES.splice(-1, 0, ...J.CLASSES))(typeof module !== 'undefined' && module.exports ? require('./jobs.js') : typeof Jobs !== 'undefined' ? Jobs : null);

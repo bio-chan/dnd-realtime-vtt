@@ -276,7 +276,7 @@ function applyCharEdit(c, d, creating, owner) {
     if (creating) {
         c.gold = int(d.startGold, 0, 1000, 100);
         if (d.startWeapon?.name) {
-            addToInv(c, { name: d.startWeapon.name, icon: '⚔️', type: 'weapon', damage: d.startWeapon.damage || '1d6', price: 10 });
+            addToInv(c, { name: d.startWeapon.name, icon: Rules.iconOfWeapon(d.startWeapon.name), type: 'weapon', damage: d.startWeapon.damage || '1d6', price: 10 });
             c.equipped.weapon = c.inventory[c.inventory.length - 1].uid;
         }
         if (d.startArmor?.name) {

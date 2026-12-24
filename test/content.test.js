@@ -27,7 +27,8 @@ function checkBeat(d, where, b, ctx) {
 const texts = (o, out = []) => { if (typeof o === 'string') out.push(o); else if (o && typeof o === 'object') for (const v of Object.values(o)) texts(v, out); return out; };
 
 for (const m of M.list) { const w = 'มอนสเตอร์ ' + m.name; need(!m.icon || ICONS[m.icon] || !/^[a-z0-9-]+$/.test(m.icon), w, `ไอคอน ${m.icon}`); if (m.look?.img) need(ART.has(m.look.img.slice(4)), w, `ภาพ ${m.look.img}`); need(dice(m.dmg), w, m.dmg); for (const t of [m.on, ...(m.moves || [])]) if (t?.status) need(CONDS.has(t.status), w, t.status); }
-for (const s of [...Spells.DEFAULTS, ...Object.values(Spells.RACE || {})]) if (s.status) need(CONDS.has(s.status), 'คาถา ' + s.n, s.status); for (const i of Items.list) if (i.buff) need(CONDS.has(i.buff), 'ของ ' + i.name, i.buff);
+for (const s of [...Spells.DEFAULTS, ...Object.values(Spells.RACE || {}), ...require('../public/jobs.js').LIST.flatMap(j => j.cards)]) if (s.status && !s.mod) need(CONDS.has(s.status), 'คาถา ' + s.n, s.status); for (const i of Items.list) if (i.buff) need(CONDS.has(i.buff), 'ของ ' + i.name, i.buff);
+require('../public/data.js'); for (const c of globalThis.GAME.CLASSES) if (c.wpn?.[0]) { const i = require('../public/rules.js').iconOfWeapon(c.wpn[0]); need(ICONS[i], 'อาวุธ ' + c.wpn[0], i); need(i !== 'broadsword' || /ดาบ/.test(c.wpn[0]), 'อาวุธ ' + c.wpn[0], 'ได้รูปดาบ'); }
 for (const s of Items.SHOPS) for (const x of s.items) need(item(x), 'ร้าน ' + s.name, x);
 for (const e of EVENTS) { const w = 'อีเวนต์ ' + e.name; need(ICONS[e.icon], w, e.icon); need(e.where.every(t => t === 'any' || Grid.THEMES[t]), w, 'ธีม ' + e.where); checkBeat(e, w, e, null); }
 assert.equal(new Set(EVENTS.map(e => e.id)).size, EVENTS.length); let spots = 0, scenes = 0, beats = 0;

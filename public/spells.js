@@ -134,7 +134,7 @@
     s('meteor', 'ฝนดาวตก', 'Meteor Swarm', 'burning-meteor', 'wizard sorcerer', 17, 17, 'save', 600, 'fire', { shape: 'circle', size: 40, dmg: '20d6+20', save: 'DEX', half: true }, 'ท้องฟ้าร่วงลงมาทั้งผืน'),
   ];
   // ชุดใหญ่ในตำรา (public/spells-more.js) ต้องเรียนก่อนถึงจะใช้ได้
-  const MORE = NODE ? require('./spells-more.js') : typeof SpellsMore !== 'undefined' ? SpellsMore : null, PATHS = NODE ? require('./paths.js') : typeof Paths !== 'undefined' ? Paths : null, BOOK = MORE ? MORE(s).map(x => ({ ...x, book: true })) : [];
+  const MORE = NODE ? require('./spells-more.js') : typeof SpellsMore !== 'undefined' ? SpellsMore : null, PATHS = NODE ? require('./paths.js') : typeof Paths !== 'undefined' ? Paths : null, JOBS = NODE ? require('./jobs.js') : typeof Jobs !== 'undefined' ? Jobs : null, BOOK = MORE ? MORE(s).map(x => ({ ...x, book: true })) : [];
   // ท่าประจำเผ่า ได้มาพร้อมเผ่า ไม่ต้องตั้งค่า
   const RACE = Object.fromEntries(Object.entries({
     dragonborn: ['ลมหายใจมังกร', 'Dragon Breath', 'dragon-head', 2, 'save', 0, 'fire', { shape: 'cone', size: 15, dmg: '2d8', save: 'DEX', half: true, up: '1d8' }, 'พ่นไฟจากสายเลือดมังกร'],
@@ -153,13 +153,14 @@
   // คาถาที่ตัวละครใช้ได้: ตรงอาชีพ หรือมีชื่อคาถาอยู่ในช่อง "สกิล" ของตัวละคร, อาชีพกำหนดเองใช้ได้ทุกอัน
   function known(ch, list) {
     const text = String(ch?.skills || '').toLowerCase(); const cls = ch?.classKey || 'custom', book = ch?.book || [];
-    return (ch?.cards || []).concat(RACE[ch?.raceKey] || [], PATHS?.cardsOf(ch) || [], (list || []).filter(x => book.includes(x.id) || (!x.book && (cls === 'custom' || x.classes.includes('*') || x.classes.includes(cls)
+    return (ch?.cards || []).concat(RACE[ch?.raceKey] || [], JOBS?.cardsOf(ch) || [], PATHS?.cardsOf(ch) || [], (list || []).filter(x => book.includes(x.id) || (!x.book && (cls === 'custom' || x.classes.includes('*') || x.classes.includes(cls)
       || (x.n && text.includes(x.n.toLowerCase())) || (x.en && text.includes(x.en.toLowerCase()))))));
   }
   // ---------- ตำราเวท: คาถาชุดใหญ่ไม่ขึ้นบนมือเอง ผู้เล่นเลือกเรียนเท่าที่จำไหว
-  const FULL = new Set(['wizard', 'sorcerer', 'warlock', 'necromancer', 'cleric', 'druid', 'shaman', 'bard', 'artificer', 'alchemist', 'custom']), ALT_AT = 4;
+  const FULL = new Set(['wizard', 'sorcerer', 'warlock', 'necromancer', 'cleric', 'druid', 'shaman', 'bard', 'artificer', 'alchemist', 'custom', ...(JOBS?.LIST || []).filter(j => j.sp).map(j => j.k)]), ALT_AT = 4;
   const bookSize = (ch, lvl) => FULL.has(ch?.classKey) || !ch?.classKey ? 2 + lvl : 1 + Math.ceil(lvl / 3);
-  const inClass = (sp, k) => k === 'custom' || sp.classes.includes('*') || sp.classes.includes(k);
+  // อาชีพใน jobs.js เรียนตำราของอาชีพที่ใกล้เคียงได้ (ช่อง like)
+  const inClass = (sp, k) => k === 'custom' || sp.classes.includes('*') || sp.classes.includes(k) || !!(sp.book && JOBS?.like(k).some(c => sp.classes.includes(c)));
   // เรียนไม่ได้เพราะอะไร -> ข้อความ | null
   function cantLearn(ch, sp, lvl) {
     const own = inClass(sp, ch?.classKey || 'custom'); if (own && !sp.book) return 'ใช้ได้อยู่แล้ว ไม่ต้องเรียน'; if (own) return lvl < sp.lvl ? `ต้องเลเวล ${sp.lvl}` : null;
@@ -172,6 +173,6 @@
     if (/ปืน|gun|pistol|musket/i.test(n)) return 60; if (/ขวด|ระเบิด|ขว้าง|bomb/i.test(n)) return 30;
     if (/หอก|ง้าว|ทวน|spear|halberd|lance/i.test(n)) return 10; return 5;
   }
-  const weaponFx = (it) => { const n = String(it?.name || ''); return /ปืน|gun/i.test(n) ? 'bullet' : /ระเบิด|ขวด|bomb/i.test(n) ? 'fire' : weaponRange(it) > 10 ? 'arrow' : 'slash'; };
+  const weaponFx = (it) => { const n = String(it?.name || ''); return /ปืน|gun/i.test(n) ? 'bullet' : /กรด|acid/i.test(n) ? 'poison' : /ระเบิด|ขวด|bomb/i.test(n) ? 'fire' : weaponRange(it) > 10 ? 'arrow' : 'slash'; };
   return { KINDS, SHAPES, FX, DEFAULTS, BOOK, RACE, known, bookSize, cantLearn, inClass, ALT_AT, weaponRange, weaponFx };
 });

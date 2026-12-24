@@ -168,6 +168,10 @@
   p('artificer', 'tinker', 'ช่างซ่อม', 'anvil', 'มีของแก้ปัญหาติดตัวเสมอ', { sv: 1 },
     ['ลับคมให้เพื่อน', 'anvil', 2, 'buff', 30, 'arcane', { status: 'ลับคม (Honed)', rounds: 5, mod: { atk: 1, xd: '1d4' }, quick: true }, 'เพื่อนโจมตี +1 และแรงขึ้น 1d4'], ['ทุ่นไฟฟ้า', 'lightning-arc', 5, 'zone', 60, 'lightning', circle(15, { foes: true, dmg: '4d6', save: 'CON', half: true, rounds: 5, status: 'เชื่องช้า (Slowed)' }), 'ศัตรูในวงโดนช็อตและเดินช้า']);
 
+  // สายของอาชีพแนวอนิเมะและคนธรรมดา เขียนไว้คู่กับอาชีพใน jobs.js
+  const JOBS = typeof module !== 'undefined' && module.exports ? require('./jobs.js') : typeof Jobs !== 'undefined' ? Jobs : null;
+  for (const j of JOBS?.LIST || []) for (const q of j.paths) p(j.k, ...q);
+
   const BY = Object.fromEntries(LIST.map(q => [q.id, q])), find = (id) => (typeof id === 'string' && Object.hasOwn(BY, id) ? BY[id] : null);
   const forClass = (cls) => LIST.filter(q => q.cls === cls), modsOf = (o) => { const q = find(o?.path); return q ? [q.mod] : []; }, cardsOf = (ch) => find(ch?.path)?.cards || [];
   return { LIST, AT, find, forClass, modsOf, cardsOf };

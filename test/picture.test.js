@@ -1,7 +1,7 @@
 // หาเส้นตารางในรูปแมพ และลบพื้นหลังรูปตัวละคร: ใช้รูปสังเคราะห์ที่รู้คำตอบอยู่แล้ว
 const assert = require('assert'), P = require('../public/picture.js'), Grid = require('../public/grid.js');
 let n = 0; const pass = (t) => { n++; console.log('  ✓', t); };
-{ const fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..', 'public'), src = fs.readFileSync(path.join(dir, 'upload.js'), 'utf8'), list = src.slice(src.indexOf('const ART = ['), src.indexOf(']];', src.indexOf('const ART = [')) + 2), miss = fs.readdirSync(path.join(dir, 'art')).filter(f => f.endsWith('.svg') && !f.startsWith('map-') && !list.includes(`'${f.slice(0, -4)}'`)); assert.deepEqual(miss, []); pass('ตัวละครที่วาดไว้มีให้เลือกครบทุกตัว'); }
+{ const jobs = new Set(require('../public/jobs.js').LIST.map(j => j.k)), fs = require('fs'), path = require('path'), dir = path.join(__dirname, '..', 'public'), src = fs.readFileSync(path.join(dir, 'upload.js'), 'utf8'), list = src.slice(src.indexOf('const ART = ['), src.indexOf(']];', src.indexOf('const ART = [')) + 2), miss = fs.readdirSync(path.join(dir, 'art')).filter(f => f.endsWith('.svg') && !f.startsWith('map-') && !list.includes(`'${f.slice(0, -4)}'`) && !(list.includes('...Jobs.LIST.map(j => [j.k, j.n])') && jobs.has(f.slice(0, -4)))); assert.deepEqual(miss, []); pass('ตัวละครที่วาดไว้มีให้เลือกครบทุกตัว'); }
 
 // พื้นลายหินปนสัญญาณรบกวน แล้ววาดเส้นตารางทับ
 function map(w, h, size, ox, oy, o = {}) {

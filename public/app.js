@@ -255,11 +255,11 @@ const bonusText = (b) => Object.keys(b).length === 6 && Object.values(b).every(v
   : Object.entries(b).map(([k, v]) => `${k} +${v}`).join(', ') || 'ไม่มีโบนัส';
 
 // ---- race & class pickers (cards + description)
-const CLASS_FILTERS = [['all', 'ทั้งหมด'], ['melee', 'สายบู๊ / แทงค์'], ['range', 'ระยะไกล'], ['magic', 'สายเวท'], ['support', 'ซัพพอร์ต / ฮีล'], ['easy', 'เหมาะกับมือใหม่']];
+const CLASS_FILTERS = [['all', 'ทั้งหมด'], ['melee', 'สายบู๊ / แทงค์'], ['range', 'ระยะไกล'], ['magic', 'สายเวท'], ['support', 'ซัพพอร์ต / ฮีล'], ['easy', 'เหมาะกับมือใหม่'], ['anime', 'แนวอนิเมะ'], ['folk', 'คนธรรมดา']];
 let classFilter = 'all';
 function classMatches(c, f) {
   if (f === 'all' || c.k === 'custom') return true;
-  if (f === 'easy') return c.diff === 'ง่าย';
+  if (f === 'easy') return c.diff === 'ง่าย'; if (f === 'anime' || f === 'folk') return c.g === f;
   const r = c.role;
   return f === 'melee' ? /ลุย|แทงค์|ประชิด/.test(r) : f === 'range' ? /ระยะไกล/.test(r) : f === 'magic' ? /เวท|อัญเชิญ/.test(r) : /ซัพพอร์ต|ฮีล/.test(r);
 }
@@ -310,16 +310,18 @@ function openCreator(creating) {
   renderPickers(); renderStatEditor(); crPreview(); $('#cr-random').classList.toggle('hidden', !creating);
   show('scr-create');
 }
-// ตัวพร้อมเล่น 6 ตัว: รูปกับวิธีเล่นมาคู่กัน มือใหม่เลือกครั้งเดียวจบ
+// ตัวพร้อมเล่น: รูปกับวิธีเล่นมาคู่กัน มือใหม่เลือกครั้งเดียวจบ มีสามพวก 6 ตัวแรกเป็นแฟนตาซี ที่เหลือมาจาก jobs.js
 const HEROES = [['duck-viking', 'เป็ดไวกิ้ง', 'barbarian', 'บุกหน้า ตีแรง'], ['fox-archer', 'จิ้งจอกนักธนู', 'ranger', 'ยิงธนูจากไกล ๆ'], ['bear-knight', 'หมีอัศวิน', 'knight', 'ยืนรับแทนเพื่อน'], ['cat-witch', 'แม่มดแมว', 'sorcerer', 'ยิงเวทมนตร์'], ['bandit', 'โจรเงา', 'rogue', 'ย่องเงียบ แทงทีเผลอ'], ['fairy', 'ภูตจิ๋ว', 'cleric', 'รักษาเพื่อน']];
-function pickHero(i) {
+HEROES.push(...Jobs.LIST.map(j => [j.k, j.hero[0], j.k, j.hero[1], j.g]));
+const HERO_TABS = [['', 'แฟนตาซี'], ['anime', 'อนิเมะ'], ['folk', 'คนธรรมดา']]; let heroTab = '';
+function pickHero(i) { heroTab = HEROES[i][4] || '';
   const [art, , cls] = HEROES[i]; cr.hero = i; $('#cr-class').value = cls; $('#cr-class').dispatchEvent(new Event('change')); $('#cr-std').click(); suggest(); cr.look = artLook('art:' + art); setPortrait('art:' + art); crPreview(); drawHeroes();
 }
 function drawHeroes() {
   const more = $('.creator').classList.contains('more'); $('#cr-name').placeholder = cr.quick && !more ? `ไม่ตั้งก็ชื่อ ${HEROES[cr.hero ?? 0][1]}` : 'เช่น เป็ดไวกิ้ง';
-  $('#cr-heroes').innerHTML = HEROES.map(([art, n, , d], i) => `<button type="button" class="${cr.hero === i ? 'on' : ''}" data-hero="${i}" aria-pressed="${cr.hero === i}"><img src="/art/${art}.svg" alt=""><b>${n}</b><small>${d}</small></button>`).join(''); $('#cr-more').textContent = more ? 'กลับไปเลือกตัวพร้อมเล่น' : 'เลือกรูปและอาชีพเอง';
+  $('#cr-heroes').innerHTML = `<div class="seg hero-tabs">${HERO_TABS.map(([k, n]) => `<button type="button" class="${heroTab === k ? 'active' : ''}" data-hero-tab="${k}">${n}</button>`).join('')}</div>` + HEROES.map(([art, n, , d, g = ''], i) => g !== heroTab ? '' : `<button type="button" class="${cr.hero === i ? 'on' : ''}" data-hero="${i}" aria-pressed="${cr.hero === i}"><img src="/art/${art}.svg" alt=""><b>${n}</b><small>${d}</small></button>`).join(''); $('#cr-more').textContent = more ? 'กลับไปเลือกตัวพร้อมเล่น' : 'เลือกรูปและอาชีพเอง';
 }
-$('#cr-heroes').onclick = e => { const b = e.target.closest('[data-hero]'); if (b) pickHero(+b.dataset.hero); };
+$('#cr-heroes').onclick = e => { const t = e.target.closest('[data-hero-tab]'); if (t) return pickHero(HEROES.findIndex(x => (x[4] || '') === t.dataset.heroTab)); const b = e.target.closest('[data-hero]'); if (b) pickHero(+b.dataset.hero); };
 $('#cr-more').onclick = () => { const on = $('.creator').classList.toggle('more'); if (!on) pickHero(cr.hero ?? 0); else drawHeroes(); };
 // แบบเร็ว: เลือกตัว ตั้งชื่อ แล้วเข้าเล่นได้เลย ที่เหลือตั้งให้ตามอาชีพ
 function quick(on) {
@@ -409,7 +411,7 @@ function crPreview() {
   const c = {
     ...d, name: d.name || 'ชื่อตัวละคร', level: cr.creating ? 1 : old?.level || 1, xp: cr.creating ? 0 : old?.xp || 0, nextXp: cr.creating ? 300 : old?.nextXp,
     hp: d.maxHp, sp: d.maxSp, ac: d.ac + (cr.creating ? (d.startArmor.name ? d.startArmor.acBonus : 0) : (old ? old.ac - old.baseAc : 0)),
-    weapon: cr.creating ? (d.startWeapon.name ? { icon: '⚔️', name: d.startWeapon.name, damage: d.startWeapon.damage } : null) : old?.weapon,
+    weapon: cr.creating ? (d.startWeapon.name ? { icon: Rules.iconOfWeapon(d.startWeapon.name), name: d.startWeapon.name, damage: d.startWeapon.damage } : null) : old?.weapon,
     gold: cr.creating ? d.startGold : old?.gold, statuses: [], deathSaves: { s: 0, f: 0 },
   };
   $('#cr-preview').innerHTML = heroBoard({ prof: 2, ...c });

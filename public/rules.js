@@ -6,15 +6,20 @@
   else root.Rules = api;
 })(typeof self !== 'undefined' ? self : this, function () {
   const PATHS = typeof module !== 'undefined' && module.exports ? require('./paths.js') : typeof Paths !== 'undefined' ? Paths : null;
+  const JOBS = typeof module !== 'undefined' && module.exports ? require('./jobs.js') : typeof Jobs !== 'undefined' ? Jobs : null;
   const mod = (v) => Math.floor(((v || 10) - 10) / 2), profOf = (lvl) => 2 + Math.floor((lvl - 1) / 4);
 
   // ---------- ชนิดดาเมจ: มากับหน้าตาเอฟเฟกต์ จึงไม่ต้องตั้งค่าเพิ่ม
   const TYPES = { slash: 'ฟัน', pierce: 'แทง', blunt: 'ทุบ', fire: 'ไฟ', ice: 'ความเย็น', lightning: 'สายฟ้า', thunder: 'เสียง', acid: 'กรด', poison: 'พิษ', holy: 'แสงศักดิ์สิทธิ์', necro: 'ความมืด', psychic: 'จิตใจ', arcane: 'พลังเวท' };
   const FX_TYPE = { arrow: 'pierce', bullet: 'pierce', nature: 'blunt', heal: '' };
   const typeOfFx = (fx) => TYPES[fx] ? fx : FX_TYPE[fx] || '';
+  // รูปของอาวุธดูจากชื่อ อาวุธเริ่มต้นทุกอาชีพและที่ตั้งชื่อเองจึงไม่กลายเป็นดาบไปหมด
+  const WEAPON_ICONS = [[/กรด|ขวดยา|บีกเกอร์/, 'round-bottom-flask'], [/ระเบิด|ขวด|bomb/i, 'molotov'], [/ปืน|gun/i, 'pistol-gun'], [/หน้าไม้|crossbow/i, 'crossbow'], [/ธนู|bow/i, 'bow-arrow'], [/หอก|ส้อม|ตรีศูล|สามง่าม|spear/i, 'trident'], [/ขวาน|axe/i, 'battle-axe'], [/ไมโครโฟน/, 'sonic-shout'], [/แส้|whip/i, 'rope-coil'], [/หมัด|กำปั้น|fist/i, 'punch'],
+    [/ค้อน|กระบอง|ประแจ|เบสบอล|พลอง|กระทะ|hammer|mace/i, 'warhammer'], [/ไม้เท้า|คทา|staff|wand/i, 'wizard-staff'], [/มีด|dagger|knife/i, 'plain-dagger'], [/คาตานะ|เคียว|katana/i, 'saber-slash']];
+  const iconOfWeapon = (name) => (WEAPON_ICONS.find(([re]) => re.test(String(name || ''))) || [0, 'broadsword'])[1];
   function typeOfWeapon(it) {
     if (!it) return 'blunt'; if (TYPES[it.dt]) return it.dt; const n = String(it.name || '');
-    if (/ระเบิด|ไฟ|เพลิง|bomb/i.test(n)) return 'fire'; if (/กระบอง|ค้อน|ไม้เท้า|หมัด|พลอง|ตุ้ม|สลิง|mace|hammer|staff|club|fist/i.test(n)) return 'blunt';
+    if (/ระเบิด|ไฟ|เพลิง|bomb/i.test(n)) return 'fire'; if (/กรด|acid/i.test(n)) return 'acid'; if (/กระบอง|ค้อน|ไม้เท้า|หมัด|พลอง|ตุ้ม|สลิง|ประแจ|ไม้เบสบอล|ไมโครโฟน|กระทะ|สนับมือ|mace|hammer|staff|club|fist/i.test(n)) return 'blunt';
     if (/หอก|ธนู|หน้าไม้|มีด|ปืน|เรเปียร์|ทวน|ลูกดอก|สามง่าม|bow|gun|dagger|spear|rapier|pistol|musket/i.test(n)) return 'pierce'; return 'slash';
   }
   const BODY = ['slash', 'pierce', 'blunt'];
@@ -45,6 +50,7 @@
   const EXPERT = { rogue: ['stealth', 'sleight'], assassin: ['stealth', 'deceive'], bard: ['perform', 'persuade'], ranger: ['survival'] };
   const HD = { barbarian: 12, fighter: 10, paladin: 10, knight: 10, ranger: 10, beastmaster: 10, samurai: 10, wizard: 6, necromancer: 6, sorcerer: 6 };
   const MARTIAL = new Set(['fighter', 'barbarian', 'paladin', 'knight', 'ranger', 'beastmaster', 'gunslinger', 'monk', 'samurai', 'spellblade']);
+  for (const j of JOBS?.LIST || []) { CLASS[j.k] = [j.saves, j.skills]; if (j.expert) EXPERT[j.k] = j.expert; if (j.hd !== 8) HD[j.k] = j.hd; if (j.martial) MARTIAL.add(j.k); }
   const cls = (ch) => CLASS[ch?.classKey] || CLASS.custom, savesOf = (ch) => cls(ch)[0].split(' '), hitDie = (ch) => HD[ch?.classKey] || 8;
   const hasFeat = (ch, k) => !!ch?.feats?.includes(k);
   function skillsOf(ch) {
@@ -91,6 +97,7 @@
   const featsFor = (ch) => { const r = ROLE[ch?.classKey] || 'front', left = FEATS.filter(f => !hasFeat(ch, f.k)); return left.filter(f => f.for.includes(r)).concat(left.filter(f => !f.for.includes(r))); };
   const picksAt = (lvl) => lvl > 1 && lvl % 2 === 0 ? 1 : 0;
   const CASTER = new Set(['wizard', 'sorcerer', 'warlock', 'necromancer', 'cleric', 'druid', 'shaman', 'bard', 'artificer', 'alchemist']);
+  for (const j of JOBS?.LIST || []) { ROLE[j.k] = j.r; if (j.sp) CASTER.add(j.k); }
   const gainAt = (ch) => ({ hp: Math.max(1, Math.floor(hitDie(ch) / 2) + 1 + mod(ch.stats.CON) + (hasFeat(ch, 'tough') ? 2 : 0)), sp: (CASTER.has(ch.classKey) ? 3 : 2) + (hasFeat(ch, 'well') ? 1 : 0) });
 
   // ---------- ความยากของฉากสู้: งบ XP ต่อคนต่อเลเวล (SRD 5.2.1 Combat Encounter Difficulty)
@@ -137,5 +144,5 @@
   const ARMS = [['graze', /ดาบใหญ่|ดาบสองมือ|ง้าว|greatsword|glaive/i], ['cleave', /ขวานใหญ่|ขวานศึก|ฮัลเบิร์ด|greataxe|halberd/i], ['push', /กระบองใหญ่|ค้อนศึก|หน้าไม้ใหญ่|หน้าไม้หนัก|หลาว|greatclub|warhammer|pike|heavy crossbow/i], ['topple', /ไม้เท้า|ไม้พลอง|พลอง|ค้อนใหญ่|สามง่าม|ตรีศูล|ทวน|staff|maul|lance|trident/i], ['slow', /ธนูยาว|หน้าไม้|สลิง|แส้|ปืนยาว|ปืนคาบ|longbow|crossbow|sling|whip|musket|rifle/i], ['nick', /มีด|กริช|เคียว|dagger|knife|sickle|scimitar/i], ['vex', /ธนู|ปืน|เรเปียร์|ดาบสั้น|ขวาน|bow|gun|pistol|rapier|shortsword|axe/i], ['sap', /ดาบ|คาตานะ|หอก|กระบอง|คทา|ค้อน|sword|katana|spear|mace|flail|hammer|club/i]];
   const mastery = (name, cls) => { if (!MARTIAL.has(cls) && cls !== 'rogue' && cls !== 'assassin') return null; const x = ARMS.find(([, re]) => re.test(String(name || ''))); return x ? { k: x[0], n: MASTER[x[0]][0], d: MASTER[x[0]][1] } : null; };
   const concDc = (dmg) => Math.min(30, Math.max(10, Math.floor(dmg / 2)));
-  return { mod, profOf, TYPES, BODY, typeOfFx, typeOfWeapon, RACE_RES, affinity, SKILLS, SKILL, savesOf, hitDie, skillsOf, skillBonus, saveBonus, attacks, cantripDice, timesDice, exhaustion, exhaustName, FEATS, FEAT, hasFeat, featsFor, picksAt, gainAt, budget, gauge, cleanMod, mods, sum, any, all, modText, TRAITS, RARITY, concDc, HOUSE, HOUSE_KEYS, WOUNDS, SKY, mastery };
+  return { mod, profOf, TYPES, BODY, typeOfFx, typeOfWeapon, iconOfWeapon, RACE_RES, affinity, SKILLS, SKILL, savesOf, hitDie, skillsOf, skillBonus, saveBonus, attacks, cantripDice, timesDice, exhaustion, exhaustName, FEATS, FEAT, hasFeat, featsFor, picksAt, gainAt, budget, gauge, cleanMod, mods, sum, any, all, modText, TRAITS, RARITY, concDc, HOUSE, HOUSE_KEYS, WOUNDS, SKY, mastery };
 });
