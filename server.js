@@ -344,7 +344,7 @@ function roomView(room, me) {
     });
     return {
         code: room.code, name: room.name, isDM, me,
-        dm: { key: room.dm, name: dmU?.username || room.dm, online: online.has(room.dm) },
+        dm: { key: room.dm, name: dmU?.username || room.dm, online: online.has(room.dm) || !!room.host }, ai: AiDm.view(room, me),
         party, monsters,
         combat: { ...fight, order, won: !!fight.active && fight.order.some(o => o.type === 'monster') && fight.order.every(o => o.type !== 'monster' || (room.monsters.find(m => m.id === o.id)?.down ?? true)) }, split: apart, fights: fightList(room, here, isDM), fightAt: fight.active ? null : fightList(room, here, isDM)[0] || null,
         action: room.action ? actionView(room) : null, map: Battle.view(room, me, isDM), ...Play.view(room, me, isDM), spells: spellsOf(dmU),
@@ -370,7 +370,7 @@ function broadcast(room) {
     const fx = Battle.takeFx(room);
     for (const s of socketsIn(room.code)) send(room, s, fx);
     save();
-    Battle.schedule(room);
+    Battle.schedule(room); AiDm.kick(room);
 }
 // s.data.watch = DM กำลังดูจอของผู้เล่นคนนี้ ('*' = จอรวมของโต๊ะ) ได้ข้อมูลเท่าที่ผู้เล่นคนนั้นเห็นจริง · s.data.edit = แผ่นแมพที่ DM เปิดดูหรือเปิดแก้อยู่ (ว่าง = แมพหลัก)
 function send(room, s, fx) {
@@ -548,7 +548,14 @@ function startFight(room, surprise, list) {
 }
 const Battle = require('./battle.js')({ beastsOf, spellsOf, db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, effectiveAC, cleanItem, addToInv, addLog, sys, emitRoll, setPlayerHp, displayName, broadcast, socketsIn, advanceTurn, removeFromCombat, spawnMonster, gl, hasImg: Images.has, cleanLook, gainXp, onGo: (room) => { for (const s of socketsIn(room.code)) s.data.edit = null; } });
 const Play = require('./freeplay.js')({ spellsOf, db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, addLog, sys, emitRoll, tellAll, displayName, onCall: (room, c) => Stories.onCall(room, c) }, Battle);
-const Stories = require('./stories.js')({ beastsOf, U, uid, int, str, rand, validExpr, rollExpr, levelFromXp, cleanItem, addToInv, addLog, sys, displayName, spawnMonster, startFight, gainXp, rest, defaultShop, defaultBestiary, stockShop, addToCombat, removeFromCombat, XP_TABLE }, Battle, Play);
+const Stories = require('./stories.js')({ beastsOf, U, uid, int, str, rand, validExpr, rollExpr, levelFromXp, cleanItem, addToInv, addLog, sys, displayName, spawnMonster, startFight, gainXp, rest, defaultShop, defaultBestiary, stockShop, addToCombat, removeFromCombat, XP_TABLE, retell: (room, text) => AiDm.retell(room, text) }, Battle, Play);
+const AiDm = require('./ai-dm.js')({ db, U, Stories, Play, Battle, socketsIn, sys, addLog, displayName, broadcast, save, str, int, rand, setPlayerHp, levelFromXp, advanceTurn, startFight, endWon, rest, spellsOf });
+// ปิดการต่อสู้ ถ้าชนะในฉากของเรื่อง จดไว้ให้เหตุการณ์หลังชนะเปิดต่อ
+function endWon(room) {
+    const T = room.story, foe = room.combat.order.filter(o => o.type === 'monster'), at = Battle.scene(room);
+    if (T?.done && room.combat.active && at.id === (T.maps?.[T.at] || room.sceneId) && foe.every(o => room.monsters.find(m => m.id === o.id)?.down ?? true) && foe.length) T.done['won.' + T.at] = 1;
+    room.event = null; Battle.endFight(room);
+}
 
 const NAME_OK = /^[A-Za-z0-9_฀-๿]{3,24}$/;
 const netView = () => { const t = tunnel?.state || { on: false, state: 'off' }; return { ...t, weak: weakDm() }; };
@@ -659,11 +666,11 @@ io.on('connection', (socket) => {
     // ===== DM: users & roles =====
     socket.on('listUsers', (_, cb) => {
         const u = me(); if (u?.role !== 'dm') return fail(cb, 'เฉพาะ DM');
-        ok(cb, { users: Object.values(db.users).map(x => ({ key: x.key, username: x.username, role: x.role, isSeed: !!x.isSeed, charName: x.character?.name || '' })).sort((a, b) => a.username.localeCompare(b.username)) });
+        ok(cb, { users: Object.values(db.users).filter(x => !x.ai).map(x => ({ key: x.key, username: x.username, role: x.role, isSeed: !!x.isSeed, charName: x.character?.name || '' })).sort((a, b) => a.username.localeCompare(b.username)) });
     });
     socket.on('setRole', ({ key, role } = {}, cb) => {
         const u = me(); if (u?.role !== 'dm') return fail(cb, 'เฉพาะ DM เท่านั้นที่ให้ยศได้');
-        const t = U(key); if (!t) return fail(cb, 'ไม่พบผู้ใช้');
+        const t = U(key); if (!t || t.ai) return fail(cb, 'ไม่พบผู้ใช้');
         if (t.isSeed) return fail(cb, 'ไม่สามารถเปลี่ยนยศบัญชี DM หลักได้');
         if (t.key === u.key) return fail(cb, 'เปลี่ยนยศตัวเองไม่ได้');
         t.role = role === 'dm' ? 'dm' : 'player';
@@ -699,6 +706,15 @@ io.on('connection', (socket) => {
         sys(room, `🏰 ${u.username} (DM) สร้างห้อง "${room.name}"`);
         enter(room, cb);
     });
+    // โต๊ะที่ไม่ต้องมีคนเป็น DM: ผู้เล่นคนไหนก็เปิดได้ เอไอหรือบทเป็นคนเดินเรื่อง คนเปิดเลือกเรื่องและปิดโต๊ะได้
+    socket.on('createAiRoom', ({ name, story, theme, lite } = {}, cb) => {
+        socket.data.lite = !!lite; socket.data.libKey = null; const u = me(); if (!u) return fail(cb, 'กรุณาล็อกอิน'); if (!u.character) return fail(cb, 'สร้างตัวละครก่อน แล้วค่อยเปิดโต๊ะ');
+        if (blocked('airoom:' + u.key)) return fail(cb, 'เปิดโต๊ะถี่เกินไป รอสักครู่แล้วลองใหม่'); if (Object.values(db.rooms).filter(r => r.host === u.key).length >= 5) return fail(cb, 'คุณเปิดโต๊ะแบบนี้ไว้ 5 โต๊ะแล้ว ปิดโต๊ะเก่าก่อน'); missed('airoom:' + u.key, 12, 3e5);
+        const code = genCode(), key = 'ai:' + code.toLowerCase(), dm = db.users[key] = makeUser('DM เอไอ', crypto.randomBytes(18).toString('hex'), 'dm'); dm.key = key; dm.guest = dm.ai = true;
+        const room = db.rooms[code] = { code, name: str(name, 50) || `โต๊ะของ ${u.character.name}`, dm: key, host: u.key, createdAt: Date.now(), members: [u.key], init: {}, monsters: [], event: null, shopOpen: false, lockTurns: true, logs: [], casual: true };
+        Battle.ensure(room); sys(room, `🏰 ${u.character.name} เปิดโต๊ะ "${room.name}"`); AiDm.power(room, true); AiDm.handle(room, u, { type: 'AI_SET', theme: str(theme, 200) });
+        const r = story === 'free' ? AiDm.handle(room, u, { type: 'AI_SET', free: true }) : Stories.storyOf(story) ? AiDm.handle(room, u, { type: 'AI_SET', story }) : null; if (typeof r === 'string') sys(room, `⚠️ ${r}`, 'bad'); enter(room, cb);
+    });
     socket.on('joinRoom', ({ code, lite } = {}, cb) => {
         socket.data.lite = !!lite; socket.data.libKey = null;
         const u = me(); if (!u) return fail(cb, 'กรุณาล็อกอิน');
@@ -729,14 +745,14 @@ io.on('connection', (socket) => {
         const u = me(); if (!u) return fail(cb, 'กรุณาล็อกอิน');
         const list = Object.values(db.rooms).filter(r => r.dm === u.key || r.members.includes(u.key))
             .sort((a, b) => (u.recentRooms || []).indexOf(a.code) - (u.recentRooms || []).indexOf(b.code))
-            .map(r => ({ code: r.code, name: r.name, dm: U(r.dm)?.username, isDM: r.dm === u.key, players: r.members.length, online: socketsIn(r.code).length }));
-        ok(cb, { rooms: list });
+            .map(r => ({ code: r.code, name: r.name, dm: U(r.dm)?.username, isDM: r.dm === u.key, ai: !!r.host, host: r.host === u.key, players: r.members.length, online: socketsIn(r.code).length }));
+        ok(cb, { rooms: list, aiKey: AiDm.hasKey, stories: Stories.LIB.stories.map(({ id, name, genre, icon, time }) => ({ id, name, genre, icon, time })) });
     });
     socket.on('closeRoom', (_, cb) => {
         const room = db.rooms[socket.data.room];
-        if (!room || room.dm !== socket.data.user) return fail(cb, 'เฉพาะ DM ของห้อง');
+        if (!room || (room.dm !== socket.data.user && room.host !== socket.data.user)) return fail(cb, 'เฉพาะ DM หรือคนเปิดโต๊ะ');
         for (const s of socketsIn(room.code)) { s.emit('roomClosed'); s.leave('room:' + room.code); s.data.room = null; }
-        delete db.rooms[room.code]; save(); ok(cb);
+        delete db.rooms[room.code]; AiDm.forget(room.code); if (U(room.dm)?.ai) delete db.users[room.dm]; save(); ok(cb);
     });
 
     // ===== DM เล่าด้วยเสียง: ส่งต่อให้ทุกจอในห้องทันที ไม่เก็บไว้ที่ไหน =====
@@ -893,6 +909,7 @@ io.on('connection', (socket) => {
         }
         if (Play.has(t)) { const err = Play.handle(room, u, p); if (typeof err === 'string') return fail(cb, err); broadcast(room); return ok(cb); }
 
+        if (AiDm.has(t)) { const r = AiDm.handle(room, u, p); if (typeof r === 'string') return fail(cb, r); broadcast(room); return ok(cb); }
         if (Stories.has(t)) { if (!need(isDM, 'คำสั่งนี้สำหรับ DM เท่านั้น')) return; const r = Stories.handle(room, p); if (typeof r === 'string') return fail(cb, r); broadcast(room); return ok(cb, r || {}); }
 
         // ผู้เล่นทำได้แค่: ทอยเต๋า (socket 'roll'), โจมตีตามขั้นตอน, ใช้/สวมไอเทม, ซื้อขาย/ต่อราคากับร้านของ DM
@@ -1031,7 +1048,7 @@ io.on('connection', (socket) => {
                 advanceTurn(room, 1);
                 break;
             }
-            case 'COMBAT_END': { const T = room.story, foe = room.combat.order.filter(o => o.type === 'monster'); const at = Battle.scene(room); if (T?.done && room.combat.active && at.id === (T.maps?.[T.at] || room.sceneId) && foe.every(o => room.monsters.find(m => m.id === o.id)?.down ?? true) && foe.length) T.done['won.' + T.at] = 1; room.event = null; } Battle.endFight(room); break;
+            case 'COMBAT_END': endWon(room); break;
 
             case 'SET_INIT': {
                 const v = int(p.value, -20, 99, 0);

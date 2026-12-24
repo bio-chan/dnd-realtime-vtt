@@ -80,7 +80,7 @@ module.exports = function createStories(S, B, Play) {
     }
 
     // ---------------------------------------------------------------- คำสั่งในเรื่อง: ทำทีละอย่าง คืนสรุปให้ DM
-    const say = (room, name, desc) => { room.event = { name: str(name, 80), desc: str(desc, 900), img: null, t: Date.now() }; addLog(room, { kind: 'event', text: room.event.name, desc: room.event.desc }); };
+    const say = (room, name, desc) => { desc = S.retell ? S.retell(room, desc) : desc; room.event = { name: str(name, 80), desc: str(desc, 900), img: null, t: Date.now() }; addLog(room, { kind: 'event', text: room.event.name, desc: room.event.desc }); };
     // แยกกันอยู่คนละแมพ: เรื่องที่เกิดกับตัวละครโดนเฉพาะคนที่อยู่ตรงนั้น ส่วนเงิน XP และของเป็นของทั้งปาร์ตี้
     const near = (room) => { const l = B.crew(room, scene(room)); return l.length ? l : heroes(room); };
     function whom(room, w, got, local) { const all = local ? near(room) : heroes(room); if (w === 'one') return all.length ? [all[rand(all.length) - 1]] : []; if (w === 'failed') return all.filter(k => got?.[k] === false); if (w === 'passed') return all.filter(k => got?.[k]); return all; }
@@ -217,5 +217,5 @@ module.exports = function createStories(S, B, Play) {
     }
     // รายการให้เลือก (ส่งครั้งเดียวต่อการเข้าห้อง)
     const LIB = { stories: STORIES.map(d => ({ id: d.id, name: d.name, en: d.en, genre: d.genre, icon: d.icon, level: d.level, time: d.time, blurb: d.blurb, hook: d.hook, scenes: d.scenes.map(s => s.name), ends: d.endings.length, clues: Object.keys(d.clues || {}).length, cast: (d.cast || []).length, big: !!d.big })), events: EVENTS.map(e => ({ id: e.id, name: e.name, kind: e.kind, icon: e.icon, where: e.where, sum: e.sum || String(e.read).slice(0, 110), fight: !!e.fight })), shops: Items.SHOPS.map(s => ({ id: s.id, name: s.name, icon: s.icon, blurb: s.blurb, n: s.items.length })), places: Places.list };
-    return { has: (t) => Object.hasOwn(ACTS, t), focus: (room, t) => (NEEDS.has(t) && home(room)?.id) || null, handle, view, onCall, LIB, STORIES, EVENTS, test, tune, draw, fresh, run, storyOf };
+    return { has: (t) => Object.hasOwn(ACTS, t), focus: (room, t) => (NEEDS.has(t) && home(room)?.id) || null, handle, view, onCall, LIB, STORIES, EVENTS, test, tune, draw, fresh, run, storyOf, fill };
 };

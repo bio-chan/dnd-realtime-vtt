@@ -25,7 +25,7 @@ let currentRoomCode = null;
 // หน้าต่าง "ดูจอผู้เล่น" ของ DM: ?watch=ชื่อผู้เล่น หรือ * (จอรวมของโต๊ะ) &room=รหัสห้อง
 const Q = new URLSearchParams(location.search), WATCH = Q.get('watch') && Q.get('room') ? { as: Q.get('watch'), code: Q.get('room') } : null;
 const dice = { count: 1, mod: 0, mode: 'NORMAL' };
-const prefs = { sound: !WATCH && store.get('dnd.sound', true), anim: store.get('dnd.anim', true), dim: store.get('dnd.dim', false) };
+const prefs = { sound: !WATCH && store.get('dnd.sound', true), anim: store.get('dnd.anim', true), dim: store.get('dnd.dim', false), read: store.get('dnd.read', false) };
 const applyDim = () => document.documentElement.toggleAttribute('data-dim', prefs.dim); applyDim();
 
 // ------------------------------------------------------------------ UI helpers
@@ -469,8 +469,8 @@ $('#form-create').onsubmit = async e => {
   if (r) joinRoom(r.code);
 };
 async function loadRooms() {
-  const r = await api('myRooms'), el = $('#my-rooms');
-  el.innerHTML = r.rooms?.length ? r.rooms.map(x => `<button class="room-item" data-join="${h(x.code)}"><b>${h(x.name)}</b><span class="code">${h(x.code)}</span><small>${x.isDM ? 'คุณเป็น DM' : `DM ${h(x.dm)}`}, ผู้เล่น ${x.players} คน${x.online ? `, อยู่ในห้อง ${x.online}` : ''}</small>${ui('chevron-right')}</button>`).join('') : '<p class="hint">ยังไม่มีโต๊ะ ขอรหัสจาก DM หรือเปิดโต๊ะเองได้ด้านบน</p>';
+  const r = await api('myRooms'), el = $('#my-rooms'); Object.assign(HOME_AI, { stories: r.stories || HOME_AI.stories, key: !!r.aiKey }); $('#btn-ai-home').textContent = HOME_AI.key ? 'เล่นกับ DM เอไอ' : 'เล่นแบบไม่มี DM'; $('#ai-note').textContent = HOME_AI.key ? 'เอไอเล่าเรื่องและตัดสินผลให้ เล่นคนเดียวหรือชวนเพื่อนก็ได้' : 'ระบบเดินเรื่องตามบทให้จนจบ เล่นคนเดียวหรือชวนเพื่อนก็ได้';
+  el.innerHTML = r.rooms?.length ? r.rooms.map(x => `<button class="room-item" data-join="${h(x.code)}"><b>${h(x.name)}</b><span class="code">${h(x.code)}</span><small>${x.isDM ? 'คุณเป็น DM' : x.host ? `โต๊ะของคุณ ${r.aiKey ? 'DM เอไอเล่า' : 'เดินเรื่องตามบท'}` : x.ai ? (r.aiKey ? 'DM เอไอเล่า' : 'เดินเรื่องตามบท') : `DM ${h(x.dm)}`}, ผู้เล่น ${x.players} คน${x.online ? `, อยู่ในห้อง ${x.online}` : ''}</small>${ui('chevron-right')}</button>`).join('') : '<p class="hint">ยังไม่มีโต๊ะ ขอรหัสจาก DM หรือเล่นแบบไม่มี DM ได้เลย</p>';
 }
 $('#my-rooms').onclick = e => { const b = e.target.closest('[data-join]'); if (b) joinRoom(b.dataset.join); };
 let USERS = [];
