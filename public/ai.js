@@ -8,13 +8,13 @@ const storyRow = (s, d, on, tag) => `<li><button class="${on ? 'first' : ''}" ${
 const starter = (l) => { const f = l.find(s => /ครั้งแรก/.test(s.genre)) || l[0]; return f ? [f, ...l.filter(s => s !== f)] : []; };
 const freeBox = (d, theme = '') => `<div class="ai-free"><label for="ai-theme">หรือให้เอไอแต่งเรื่องใหม่สด ๆ</label><div class="row gap8"><input id="ai-theme" maxlength="200" value="${h(theme)}" placeholder="อยากได้แนวไหน เช่น สืบสวนในโรงเรียนเวทมนตร์"><button class="btn btn-main" ${d}>แต่งเลย</button></div></div>`;
 function openAiHome() {
-  if (!ME.character) { toast('สร้างตัวละครก่อน แล้วค่อยเปิดโต๊ะ', 'gold'); return openCreator(true); }
+  if (!ME.character) { toast('เลือกตัวละครก่อน แล้วไปเลือกเรื่องกัน', 'gold'); openCreator(true); HOME_AI.next = true; return; }
   openModal(`<h2>เลือกเรื่องที่จะเล่น</h2><p class="hint">${aiNote(HOME_AI.key)}</p>${HOME_AI.key ? freeBox('data-ainew="free"') : ''}<ul class="tl-list ai-list">${starter(HOME_AI.stories).map((s, i) => storyRow(s, `data-ainew="${h(s.id)}"`, !i, i ? '' : 'แนะนำสำหรับครั้งแรก')).join('')}</ul><p class="hint">เล่นคนเดียวได้ หรือส่งรหัสห้องให้เพื่อนตามมาทีหลัง</p>`);
 }
 let aiBusy = false;
 document.addEventListener('click', async (e) => {
   if (e.target.closest('#btn-ai-home')) return openAiHome(); const b = e.target.closest('[data-ainew]'); if (!b || aiBusy) return; aiBusy = true; audio();
-  try { const r = await call('createAiRoom', { story: b.dataset.ainew, theme: $('#ai-theme')?.value || '' }); if (r) { closeModal(); await joinRoom(r.code); } } finally { aiBusy = false; }
+  try { const r = await call('createAiRoom', { lang: LANG, story: b.dataset.ainew, theme: $('#ai-theme')?.value || '' }); if (r) { closeModal(); await joinRoom(r.code); } } finally { aiBusy = false; }
 });
 
 // ------------------------------------------------------------------ ตัวเลือก: กดปุ่มเดียว เรื่องเดินต่อ
@@ -32,14 +32,14 @@ const aiDesk = () => { const A = AI(); return `<div class="ai-desk"><header><b>$
 const aiOffer = () => AI().on ? `<button class="more-b w100 on" data-do="aiset">${ui('book-open')}<span><b>${aiName()}กำลังเล่าอยู่</b><small>ตั้งแนวเรื่อง เปลี่ยนเรื่อง หรือรับช่วงคืน</small></span></button>` : `<button class="more-b w100" data-act="AI_SET" data-p="${P({ on: true })}">${ui('book-open')}<span><b>${AI().key ? 'ให้ DM เอไอเล่าแทน' : 'ให้ระบบเดินเรื่องแทน'}</b><small>${AI().key ? 'เล่าเรื่อง ตัดสินผล และคุมมอนสเตอร์ให้' : 'ยังไม่ได้ต่อเอไอ จะอ่านตามบทให้'} รับช่วงคืนได้ทุกเมื่อ</small></span></button>`;
 DO.aiset = () => { UI.menu = false; UI.panel = null; draw(true); openModal('<div id="aiset"></div>', () => {
   const el = $('#aiset'), A = AI(); if (!el || el.contains(document.activeElement) && isText(document.activeElement)) return; const l = ROOM.tales?.stories || HOME_AI.stories;
-  paint(el, `<h2>${A.on ? 'เปลี่ยนเรื่องที่เล่า' : aiName()}</h2><p class="hint">${aiNote(A.key)}</p>${A.key ? `${freeBox('data-do="aifree"', A.theme)}<p class="hint">วันนี้โต๊ะนี้ใช้เอไอไป ${A.used || 0} จาก ${A.max || 0} ครั้ง ครบแล้วจะอ่านตามบทต่อจนถึงพรุ่งนี้</p>` : ''}<ul class="tl-list ai-list">${starter(l).map((s) => storyRow(s, `data-do="aistory:${h(s.id)}"`, ROOM.ai?.story === s.id, ROOM.ai?.story === s.id ? 'กำลังเล่นอยู่' : '')).join('')}</ul>${A.on && !A.host ? `<button class="btn w100" data-act="AI_SET" data-p="${P({ on: false })}">ฉันเล่าต่อเอง</button>` : ''}`);
+  paint(el, `<h2>${A.on ? 'เปลี่ยนเรื่องที่เล่า' : aiName()}</h2><p class="hint">${aiNote(A.key)}</p>${A.key ? `${freeBox('data-do="aifree"', A.theme)}<p class="hint">วันนี้ห้องนี้ใช้เอไอไป ${A.used || 0} จาก ${A.max || 0} ครั้ง ครบแล้วจะอ่านตามบทต่อจนถึงพรุ่งนี้</p>` : ''}<ul class="tl-list ai-list">${starter(l).map((s) => storyRow(s, `data-do="aistory:${h(s.id)}"`, ROOM.ai?.story === s.id, ROOM.ai?.story === s.id ? 'กำลังเล่นอยู่' : '')).join('')}</ul>${A.on && !A.host ? `<button class="btn w100" data-act="AI_SET" data-p="${P({ on: false })}">ฉันเล่าต่อเอง</button>` : ''}`);
 }); };
 const aiSwap = async (p) => { const busy = AI().free || AI().story; if (busy && !confirm('เริ่มเรื่องใหม่แทนเรื่องที่เล่นอยู่? ตัวละครและของในกระเป๋ายังอยู่ครบ')) return; if (await act('AI_SET', { on: true, ...p })) closeModal(); };
 DO.aistory = (id) => aiSwap({ story: id }); DO.aifree = () => aiSwap({ free: true, theme: $('#ai-theme')?.value || '' });
 
 // ------------------------------------------------------------------ เสียงอ่าน: ใช้เสียงไทยที่มีในเครื่องผู้เล่นเอง
-let aiRead = null; const thai = () => speechSynthesis.getVoices().find(v => /^th/i.test(v.lang)); if (aiSay) speechSynthesis.getVoices();
-function speak(ev) { if (!aiSay || !ev) return; speechSynthesis.cancel(); for (const t of `${ev.name}. ${ev.desc || ''}`.match(/[^\n]{1,180}(?=\s|$)|[^\n]{1,180}/g) || []) { const u = new SpeechSynthesisUtterance(t); u.lang = 'th-TH'; u.voice = thai() || null; speechSynthesis.speak(u); } }
+let aiRead = null; const voiceOf = l => speechSynthesis.getVoices().find(v => v.lang.toLowerCase().startsWith(l)); if (aiSay) speechSynthesis.getVoices();
+function speak(ev) { if (!aiSay || !ev) return; speechSynthesis.cancel(); for (const t of `${TR(ev.name)}. ${TR(ev.desc || '')}`.match(/[^\n]{1,180}(?=\s|$)|[^\n]{1,180}/g) || []) { const u = new SpeechSynthesisUtterance(t); const l = /[\u0E00-\u0E7F]/.test(t) ? 'th' : 'en'; u.lang = l === 'th' ? 'th-TH' : 'en-US'; u.voice = voiceOf(l) || null; speechSynthesis.speak(u); } }
 function readEvent(ev) { const k = ev && ev.name + ev.desc; if (k === aiRead) return; const first = aiRead === null; aiRead = k || ''; if (!aiSay) return; if (!ev) return speechSynthesis.cancel(); if (prefs.read && !first && !isDM()) speak(ev); }
 const readBtn = () => aiSay && !ROOM.watch ? `<button class="btn-ic" data-do="readout" aria-pressed="${!!prefs.read}" title="${prefs.read ? 'หยุดอ่านออกเสียง' : 'อ่านออกเสียง'}" aria-label="${prefs.read ? 'หยุดอ่านออกเสียง' : 'อ่านออกเสียง'}">${ui(prefs.read ? 'volume-x' : 'volume-2')}</button>` : '';
-DO.readout = () => { if (!prefs.read && !thai()) return toast('เครื่องนี้ไม่มีเสียงอ่านภาษาไทย ลองเปิดบนมือถือหรือเบราว์เซอร์อื่น', 'bad'); prefs.read = !prefs.read; store.set('dnd.read', prefs.read); prefs.read ? speak(ROOM.event) : speechSynthesis.cancel(); draw(true); };
+DO.readout = () => { if (!prefs.read && !voiceOf(LANG)) return toast('เครื่องนี้ไม่มีเสียงอ่านภาษาที่เลือก ลองเปิดบนมือถือหรือเบราว์เซอร์อื่น', 'bad'); prefs.read = !prefs.read; store.set('dnd.read', prefs.read); prefs.read ? speak(ROOM.event) : speechSynthesis.cancel(); draw(true); };

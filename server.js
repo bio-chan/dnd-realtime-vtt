@@ -21,6 +21,24 @@ const ACCOUNTS_FILE = process.env.ACCOUNTS_FILE || path.join(__dirname, 'test-ac
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 1e6 });
+// ย่อไฟล์หน้าเว็บก่อนส่ง (เล็กลงราว 4 เท่า) เน็ตแท็บเล็ตช้า ๆ จะได้เปิดเกมเร็วขึ้น
+const zlib = require('zlib'), zipped = new Map();
+app.use((req, res, next) => {
+    const name = req.path === '/' ? '/index.html' : req.path;
+    if (req.method !== 'GET' || !/^\/[\w-]+\.(js|css|html)$/.test(name) || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return next();
+    const file = path.join(__dirname, 'public', name);
+    fs.stat(file, (err, st) => {
+        if (err) return next();
+        const tag = `W/"z${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+        const send = z => res.set({ ETag: tag, Vary: 'Accept-Encoding', 'Cache-Control': 'public, max-age=0', 'Content-Encoding': 'gzip' }).type(path.extname(name)).send(z.body);
+        const old = zipped.get(name);
+        if (old && old.tag === tag) return send(old);
+        fs.readFile(file, (bad, raw) => bad ? next() : zlib.gzip(raw, (e, body) => {
+            if (e) return next();
+            const z = { tag, body }; zipped.set(name, z); send(z);
+        }));
+    });
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------------------------------------------------------------- DB
@@ -239,8 +257,13 @@ const U = (key) => { const k = String(key || '').toLowerCase(); return Object.ha
 const displayName = (key) => { const u = U(key); return u?.character?.name || u?.username || key; };
 const pubMe = (u) => ({ username: u.username, key: u.key, role: u.role, guest: !!u.guest, isSeed: !!u.isSeed, character: u.character ? charView(u.character, true) : null, hasCharacter: !!u.character });
 
+// คนอื่นในโต๊ะเห็นแค่สิ่งที่มองเห็นด้วยตา หน้า ชื่อ เลือด เกราะ และของที่ถืออยู่ ส่วนสกิล ท่า ค่าพลัง และกระเป๋าเป็นเรื่องของเจ้าตัวกับ DM
+function charPeek(c) {
+    const held = (k) => { const it = c.inventory.find(i => i.uid === c.equipped[k]); return it ? { name: it.name, icon: it.icon } : null; };
+    return { name: c.name, race: c.race, raceKey: c.raceKey, charClass: c.charClass, classKey: c.classKey, portrait: c.portrait, look: c.look || null, level: levelFromXp(c.xp || 0), hp: c.hp, maxHp: c.maxHp, thp: c.thp || 0, ac: effectiveAC(c), statuses: c.statuses, deathSaves: c.deathSaves, weapon: held('weapon'), armor: held('armor'), shield: held('shield'), peek: true };
+}
 function charView(c, full) {
-    const lvl = levelFromXp(c.xp || 0);
+    if (!full) return charPeek(c); const lvl = levelFromXp(c.xp || 0);
     const find = (k) => { const it = c.inventory.find(i => i.uid === c.equipped[k]); return it ? { uid: it.uid, name: it.name, icon: it.icon, damage: it.damage, acBonus: it.acBonus, range: Spells.weaponRange(it), hit: it.hit, xd: it.xd, xt: it.xt, dt: k === 'weapon' ? Rules.typeOfWeapon(it) : undefined, rar: it.rar } : null; };
     const v = {
         name: c.name, race: c.race, raceKey: c.raceKey, charClass: c.charClass, classKey: c.classKey,
@@ -253,7 +276,7 @@ function charView(c, full) {
         weapon: find('weapon'), armor: find('armor'), shield: find('shield'),
         armed: c.armed || [], book: c.book || [], path: c.path || null, alt: c.alt || null, echo: Object.keys(c.echo || {}), effs: Object.fromEntries(Object.entries(c.eff || {}).filter(([s]) => c.statuses.includes(s)).map(([s, m]) => [s, Rules.modText(m)])), feats: c.feats || [], insp: !!c.insp, thp: c.thp || 0, conc: c.conc?.n || null, hd: c.hd ?? lvl, skillsOn: Rules.skillsOf(c), attacks: Rules.attacks(c, lvl), resist: Battle.guardOf({ type: 'player', obj: c, statuses: c.statuses }).res,
     };
-    if (full) { v.pick = c.pick || 0; v.cards = c.cards || []; v.gold = c.gold; v.inventory = c.inventory; v.equipped = c.equipped; }
+    v.pick = c.pick || 0; v.cards = c.cards || []; v.gold = c.gold; v.inventory = c.inventory; v.equipped = c.equipped;
     return v;
 }
 
@@ -347,7 +370,7 @@ function roomView(room, me) {
         dm: { key: room.dm, name: dmU?.username || room.dm, online: online.has(room.dm) || !!room.host }, ai: AiDm.view(room, me),
         party, monsters,
         combat: { ...fight, order, won: !!fight.active && fight.order.some(o => o.type === 'monster') && fight.order.every(o => o.type !== 'monster' || (room.monsters.find(m => m.id === o.id)?.down ?? true)) }, split: apart, fights: fightList(room, here, isDM), fightAt: fight.active ? null : fightList(room, here, isDM)[0] || null,
-        action: room.action ? actionView(room) : null, map: Battle.view(room, me, isDM), ...Play.view(room, me, isDM), spells: spellsOf(dmU),
+        action: room.action ? actionView(room, me, isDM) : null, map: Battle.view(room, me, isDM), ...Play.view(room, me, isDM), spells: spellsOf(dmU),
         autoRules: room.autoRules, casual: !!room.casual, lan: isDM ? lanUrl() : undefined, autoMon: !!room.autoMon, lockMove: !!room.lockMove, askUse: room.askUse !== false, rules: room.rules || {},
         event: room.event, shopOpen: room.shopOpen, lockTurns: room.lockTurns,
         shop: (isDM || room.shopOpen) ? (dmU?.shop || []) : [], sellRate: dmU?.sellRate ?? 0.5,
@@ -451,11 +474,13 @@ function advanceTurn(room, dir) {
 
 // ---- step-by-step attack (กติกาอยู่ใน battle.js)
 const fighterName = (room, o) => o.type === 'player' ? displayName(o.id) : (room.monsters.find(m => m.id === o.id)?.name || '???');
-function actionView(room) {
+function actionView(room, me, isDM) {
     const a = room.action; if (!a) return null;
     const v = { ...a, actorName: fighterName(room, a.actor), targetName: fighterName(room, a.target) };
     if (a.actor.type === 'monster') v.actorIcon = room.monsters.find(m => m.id === a.actor.id)?.icon;
     if (a.target.type === 'monster') v.targetIcon = room.monsters.find(m => m.id === a.target.id)?.icon;
+    // เพื่อนรู้ว่ากำลังเล็งใคร แต่ยังไม่รู้ว่าด้วยท่าอะไร จนกว่าจะทอยออกมาจริง
+    if (!isDM && a.actor.type === 'player' && a.actor.id !== me) { for (const k of ['bonus', 'why', 'spell', 'xd', 'xt', 'near']) delete v[k]; if (a.stage === 'pending') { delete v.using; delete v.dmg; } }
     return v;
 }
 function setPlayerHp(room, k, hp) {
@@ -547,8 +572,8 @@ function startFight(room, surprise, list) {
     addLog(room, { kind: 'loot', text: `⚔️ เริ่มการต่อสู้! ทอยลำดับการเล่น${surprise === 'party' ? ' (ปาร์ตี้ไม่ทันตั้งตัว)' : surprise === 'foes' ? ' (ศัตรูไม่ทันตั้งตัว)' : ''}`, lines }); Battle.fx(room, { k: 'combat' }); Battle.House.muster(room); Battle.turnStart(room, room.combat.order[0]);
 }
 const Battle = require('./battle.js')({ beastsOf, spellsOf, db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, effectiveAC, cleanItem, addToInv, addLog, sys, emitRoll, setPlayerHp, displayName, broadcast, socketsIn, advanceTurn, removeFromCombat, spawnMonster, gl, hasImg: Images.has, cleanLook, gainXp, onGo: (room) => { for (const s of socketsIn(room.code)) s.data.edit = null; } });
-const Play = require('./freeplay.js')({ spellsOf, db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, addLog, sys, emitRoll, tellAll, displayName, onCall: (room, c) => Stories.onCall(room, c) }, Battle);
-const Stories = require('./stories.js')({ beastsOf, U, uid, int, str, rand, validExpr, rollExpr, levelFromXp, cleanItem, addToInv, addLog, sys, displayName, spawnMonster, startFight, gainXp, rest, defaultShop, defaultBestiary, stockShop, addToCombat, removeFromCombat, XP_TABLE, retell: (room, text) => AiDm.retell(room, text) }, Battle, Play);
+const Play = require('./freeplay.js')({ addToInv, removeFromInv, spellsOf, db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, addLog, sys, emitRoll, tellAll, displayName, onCall: (room, c) => Stories.onCall(room, c) }, Battle);
+const Stories = require('./stories.js')({ beastsOf, U, uid, int, str, rand, validExpr, rollExpr, levelFromXp, cleanItem, addToInv, addLog, sys, displayName, spawnMonster, startFight, gainXp, rest, defaultShop, defaultBestiary, stockShop, addToCombat, removeFromCombat, XP_TABLE, retell: (room, text) => AiDm.retell(room, text), online: (room) => new Set(socketsIn(room.code).filter(s => !s.data.watch).map(s => s.data.user)) }, Battle, Play);
 const AiDm = require('./ai-dm.js')({ db, U, Stories, Play, Battle, socketsIn, sys, addLog, displayName, broadcast, save, str, int, rand, setPlayerHp, levelFromXp, advanceTurn, startFight, endWon, rest, spellsOf });
 // ปิดการต่อสู้ ถ้าชนะในฉากของเรื่อง จดไว้ให้เหตุการณ์หลังชนะเปิดต่อ
 function endWon(room) {
@@ -600,10 +625,10 @@ io.on('connection', (socket) => {
     // เจ้าของเครื่องเริ่มเป็น DM ได้เลย ไม่ต้องจำรหัส
     socket.on('hostStart', (_, cb) => { if (!socket.data.host) return fail(cb, 'ใช้ได้เฉพาะบนเครื่องที่เปิดเกมไว้'); startSession(db.users[SEED_DM_USER], cb); });
     // ลิงก์ชวน: ดูชื่อโต๊ะก่อนเข้า แล้วเข้าได้ด้วยชื่ออย่างเดียว
-    const openRoom = (code, cb) => { const w = blocked('code'); if (w) { fail(cb, w); return null; } const room = db.rooms[str(code, 8).toUpperCase()]; if (!room) { missed('code', 60, 3e4); if ((socket.data.badCode = (socket.data.badCode || 0) + 1) > 12) socket.disconnect(true); fail(cb, 'ไม่พบโต๊ะนี้ ลิงก์อาจหมดอายุหรือ DM ปิดโต๊ะไปแล้ว'); return null; } return room; };
+    const openRoom = (code, cb) => { const w = blocked('code'); if (w) { fail(cb, w); return null; } const room = db.rooms[str(code, 8).toUpperCase()]; if (!room) { missed('code', 60, 3e4); if ((socket.data.badCode = (socket.data.badCode || 0) + 1) > 12) socket.disconnect(true); fail(cb, 'ไม่พบห้องนี้ ดูรหัสอีกครั้ง หรือ DM อาจปิดห้องไปแล้ว'); return null; } return room; };
     socket.on('peekRoom', ({ code } = {}, cb) => { const r = openRoom(code, cb); if (r) ok(cb, { name: r.name, dm: U(r.dm)?.username || r.dm, players: r.members.length, full: r.members.length >= MAX_PLAYERS }); });
     socket.on('guest', ({ code, name } = {}, cb) => {
-        const r = openRoom(code, cb); if (!r) return; if (r.members.length >= MAX_PLAYERS) return fail(cb, `โต๊ะนี้เต็มแล้ว (ผู้เล่นสูงสุด ${MAX_PLAYERS} คน)`); const w = blocked('guest'); if (w) return fail(cb, w); missed('guest', 60, 3e4);
+        const r = openRoom(code, cb); if (!r) return; if (r.members.length >= MAX_PLAYERS) return fail(cb, `ห้องนี้เต็มแล้ว (ผู้เล่นสูงสุด ${MAX_PLAYERS} คน)`); const w = blocked('guest'); if (w) return fail(cb, w); missed('guest', 60, 3e4);
         const key = uid('g_'), u = db.users[key] = makeUser(str(name, 24) || 'ผู้เล่น', crypto.randomBytes(18).toString('hex'), 'player'); u.key = key; u.guest = true; startSession(u, cb);
     });
     // คนที่เข้ามาด้วยชื่ออย่างเดียวตั้งรหัสผ่านทีหลังได้ จะได้เล่นต่อจากเครื่องอื่น
@@ -655,7 +680,8 @@ io.on('connection', (socket) => {
         const u = me(); if (!u) return fail(cb, 'กรุณาล็อกอิน');
         const creating = !u.character;
         const inRoom = db.rooms[socket.data.room];
-        if (!creating && inRoom && inRoom.dm !== u.key) return fail(cb, 'ระหว่างอยู่ในห้อง แก้ไขตัวละครไม่ได้ ออกจากห้องแล้วแก้ที่หน้าหลัก');
+        // อยู่ในห้อง แก้หน้าตากับเรื่องราวได้เสมอ ส่วนค่าพลังและอาชีพต้องออกไปแก้หน้าหลัก
+        if (!creating && inRoom && inRoom.dm !== u.key) d = Object.fromEntries(['name', 'race', 'charClass', 'height', 'background', 'pros', 'cons', 'portrait', 'look'].filter(k => d && d[k] !== undefined).map(k => [k, d[k]]));
         if (creating) u.character = newCharacter();
         applyCharEdit(u.character, d, creating, u.key);
         if (!u.character.name) u.character.name = u.username;
@@ -707,12 +733,12 @@ io.on('connection', (socket) => {
         enter(room, cb);
     });
     // โต๊ะที่ไม่ต้องมีคนเป็น DM: ผู้เล่นคนไหนก็เปิดได้ เอไอหรือบทเป็นคนเดินเรื่อง คนเปิดเลือกเรื่องและปิดโต๊ะได้
-    socket.on('createAiRoom', ({ name, story, theme, lite } = {}, cb) => {
-        socket.data.lite = !!lite; socket.data.libKey = null; const u = me(); if (!u) return fail(cb, 'กรุณาล็อกอิน'); if (!u.character) return fail(cb, 'สร้างตัวละครก่อน แล้วค่อยเปิดโต๊ะ');
-        if (blocked('airoom:' + u.key)) return fail(cb, 'เปิดโต๊ะถี่เกินไป รอสักครู่แล้วลองใหม่'); if (Object.values(db.rooms).filter(r => r.host === u.key).length >= 5) return fail(cb, 'คุณเปิดโต๊ะแบบนี้ไว้ 5 โต๊ะแล้ว ปิดโต๊ะเก่าก่อน'); missed('airoom:' + u.key, 12, 3e5);
+    socket.on('createAiRoom', ({ name, story, theme, lite, lang } = {}, cb) => {
+        socket.data.lite = !!lite; socket.data.libKey = null; const u = me(); if (!u) return fail(cb, 'กรุณาล็อกอิน'); if (!u.character) return fail(cb, 'สร้างตัวละครก่อน แล้วค่อยเปิดห้อง');
+        if (blocked('airoom:' + u.key)) return fail(cb, 'เปิดห้องถี่เกินไป รอสักครู่แล้วลองใหม่'); if (Object.values(db.rooms).filter(r => r.host === u.key).length >= 5) return fail(cb, 'คุณเปิดห้องแบบนี้ไว้ 5 ห้องแล้ว ปิดห้องเก่าก่อน'); missed('airoom:' + u.key, 12, 3e5);
         const code = genCode(), key = 'ai:' + code.toLowerCase(), dm = db.users[key] = makeUser('DM เอไอ', crypto.randomBytes(18).toString('hex'), 'dm'); dm.key = key; dm.guest = dm.ai = true;
-        const room = db.rooms[code] = { code, name: str(name, 50) || `โต๊ะของ ${u.character.name}`, dm: key, host: u.key, createdAt: Date.now(), members: [u.key], init: {}, monsters: [], event: null, shopOpen: false, lockTurns: true, logs: [], casual: true };
-        Battle.ensure(room); sys(room, `🏰 ${u.character.name} เปิดโต๊ะ "${room.name}"`); AiDm.power(room, true); AiDm.handle(room, u, { type: 'AI_SET', theme: str(theme, 200) });
+        const room = db.rooms[code] = { code, name: str(name, 50) || `ห้องของ ${u.character.name}`, dm: key, host: u.key, createdAt: Date.now(), members: [u.key], init: {}, monsters: [], event: null, shopOpen: false, lockTurns: true, logs: [], casual: true };
+        Battle.ensure(room); sys(room, `🏰 ${u.character.name} เปิดห้อง "${room.name}"`); AiDm.power(room, true); AiDm.handle(room, u, { type: 'AI_SET', lang: str(lang, 2) || 'th', theme: str(theme, 200) });
         const r = story === 'free' ? AiDm.handle(room, u, { type: 'AI_SET', free: true }) : Stories.storyOf(story) ? AiDm.handle(room, u, { type: 'AI_SET', story }) : null; if (typeof r === 'string') sys(room, `⚠️ ${r}`, 'bad'); enter(room, cb);
     });
     socket.on('joinRoom', ({ code, lite } = {}, cb) => {
@@ -750,7 +776,7 @@ io.on('connection', (socket) => {
     });
     socket.on('closeRoom', (_, cb) => {
         const room = db.rooms[socket.data.room];
-        if (!room || (room.dm !== socket.data.user && room.host !== socket.data.user)) return fail(cb, 'เฉพาะ DM หรือคนเปิดโต๊ะ');
+        if (!room || (room.dm !== socket.data.user && room.host !== socket.data.user)) return fail(cb, 'เฉพาะ DM หรือคนเปิดห้อง');
         for (const s of socketsIn(room.code)) { s.emit('roomClosed'); s.leave('room:' + room.code); s.data.room = null; }
         delete db.rooms[room.code]; AiDm.forget(room.code); if (U(room.dm)?.ai) delete db.users[room.dm]; save(); ok(cb);
     });
@@ -907,7 +933,7 @@ io.on('connection', (socket) => {
             if (typeof err === 'string') return fail(cb, err);
             broadcast(room); return ok(cb, err || {});
         }
-        if (Play.has(t)) { const err = Play.handle(room, u, p); if (typeof err === 'string') return fail(cb, err); broadcast(room); return ok(cb); }
+        if (Play.has(t)) { const err = Play.handle(room, u, p); if (typeof err === 'string') return fail(cb, err); broadcast(room); return ok(cb, err && typeof err === 'object' ? err : {}); }
 
         if (AiDm.has(t)) { const r = AiDm.handle(room, u, p); if (typeof r === 'string') return fail(cb, r); broadcast(room); return ok(cb); }
         if (Stories.has(t)) { if (!need(isDM, 'คำสั่งนี้สำหรับ DM เท่านั้น')) return; const r = Stories.handle(room, p); if (typeof r === 'string') return fail(cb, r); broadcast(room); return ok(cb, r || {}); }

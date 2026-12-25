@@ -14,30 +14,37 @@
 
 <!-- ============ เข้าสู่ระบบ ============ -->
 <section id="scr-auth" class="screen auth">
+  <div class="lang-pick" role="group" aria-label="ภาษา Language"><button type="button" data-lang="th" data-raw lang="th">ไทย</button><button type="button" data-lang="en" lang="en">English</button></div>
   <div class="auth-table">
     <h1>D&amp;D Table Helper</h1>
-    <p>โต๊ะ D&amp;D ออนไลน์สำหรับเล่นกับเพื่อน เดินบนแมพ เล่นการ์ดท่า หรือพิมพ์ว่าจะทำอะไรก็ได้แล้วให้ DM ตัดสิน</p>
+    <p>เล่น D&amp;D กับเพื่อนในเบราว์เซอร์ มือถือ แท็บเล็ต หรือคอมก็ได้ เกมทอยเต๋าและคิดเลขให้</p>
     <div class="auth-fan" id="auth-fan" aria-hidden="true"></div>
   </div>
   <div class="auth-box">
     <p id="auth-invite" class="invite hidden"></p>
-    <div id="auth-host" class="host-start hidden"><button class="btn btn-main btn-lg w100" id="btn-host">เริ่มเป็น DM เลย</button><p class="hint">เกมเปิดอยู่บนเครื่องนี้ ไม่ต้องสมัครหรือใส่รหัส เพื่อนที่กดลิงก์ชวนก็ไม่ต้องสมัครเหมือนกัน</p><span class="or">หรือเข้าด้วยบัญชี</span></div>
-    <div class="tabs" role="tablist">
-      <button class="tab active" data-auth="login">เข้าสู่ระบบ</button>
-      <button class="tab" data-auth="register">สมัครสมาชิก</button>
+    <form id="form-code" class="way">
+      <label for="auth-code"><b>เพื่อนส่งรหัสห้องมาให้</b><small>ไม่ต้องสมัคร เลือกตัวละครแล้วเล่นได้เลย</small></label>
+      <div class="row gap8"><input id="auth-code" class="code-input" maxlength="5" placeholder="ABCDE" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="btn btn-main btn-lg">เข้าเล่น</button></div>
+    </form>
+    <div id="auth-host" class="way hidden"><div><b>เปิดห้องเอง</b><small>เกมเปิดอยู่บนเครื่องนี้ ไม่ต้องสมัคร แล้วชวนเพื่อนด้วยลิงก์</small></div><button class="btn btn-lg w100" id="btn-host">เริ่มเป็น DM เลย</button></div>
+    <div class="way">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-auth="login">มีบัญชีแล้ว</button>
+        <button class="tab" data-auth="register">สมัครใหม่</button>
+      </div>
+      <form id="form-login" class="stack">
+        <label>ชื่อผู้ใช้<input name="username" autocomplete="username" required></label>
+        <label>รหัสผ่าน<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="btn btn-lg">เข้าสู่ระบบ</button>
+      </form>
+      <form id="form-register" class="stack hidden">
+        <label>ชื่อผู้ใช้<input name="username" autocomplete="username" minlength="3" maxlength="24" placeholder="3 ถึง 24 ตัวอักษร" required></label>
+        <label>รหัสผ่าน<input name="password" type="password" autocomplete="new-password" minlength="4" placeholder="อย่างน้อย 4 ตัวอักษร" required></label>
+        <label class="check"><input type="checkbox" onchange="this.form.password.type = this.checked ? 'text' : 'password'"> แสดงรหัสผ่านที่พิมพ์</label>
+        <button class="btn btn-lg">สมัครแล้วสร้างตัวละคร</button>
+        <p class="hint">บัญชีใหม่เริ่มเป็นผู้เล่น ถ้าจะเป็น DM ให้ DM คนอื่นเปิดสิทธิ์ให้ในหน้าหลัก</p>
+      </form>
     </div>
-    <form id="form-login" class="stack">
-      <label>ชื่อผู้ใช้<input name="username" autocomplete="username" required></label>
-      <label>รหัสผ่าน<input name="password" type="password" autocomplete="current-password" required></label>
-      <button class="btn btn-main btn-lg">เข้าสู่ระบบ</button>
-    </form>
-    <form id="form-register" class="stack hidden">
-      <label>ชื่อผู้ใช้<input name="username" autocomplete="username" minlength="3" maxlength="24" placeholder="3 ถึง 24 ตัวอักษร" required></label>
-      <label>รหัสผ่าน<input name="password" type="password" autocomplete="new-password" minlength="4" placeholder="อย่างน้อย 4 ตัวอักษร" required></label>
-      <label class="check"><input type="checkbox" onchange="this.form.password.type = this.checked ? 'text' : 'password'"> แสดงรหัสผ่านที่พิมพ์</label>
-      <button class="btn btn-main btn-lg">สมัครแล้วสร้างตัวละคร</button>
-      <p class="hint">บัญชีใหม่เริ่มเป็นผู้เล่น ถ้าจะเป็น DM ให้ DM คนอื่นเปิดสิทธิ์ให้ในหน้าหลัก</p>
-    </form>
     <div id="auth-err" class="err hidden" role="alert"></div>
   </div>
 </section>
@@ -47,6 +54,7 @@
   <header class="topbar">
     <b id="cr-title">สร้างตัวละคร</b>
     <div class="row gap8">
+      <div class="lang-pick" role="group" aria-label="ภาษา Language"><button type="button" data-lang="th" data-raw lang="th">ไทย</button><button type="button" data-lang="en" lang="en">English</button></div>
       <button class="btn" id="cr-random">สุ่มให้ทั้งตัว</button>
       <button class="btn" id="cr-cancel">ยกเลิก</button>
       <button class="btn btn-quiet" data-logout>ออกจากระบบ</button>
@@ -152,23 +160,23 @@
 <section id="scr-home" class="screen hidden">
   <header class="topbar">
     <b>D&amp;D Table Helper</b>
-    <div class="row gap8"><span id="home-who"></span><button class="btn btn-quiet" data-logout>ออกจากระบบ</button></div>
+    <div class="row gap8"><div class="lang-pick" role="group" aria-label="ภาษา Language"><button type="button" data-lang="th" data-raw lang="th">ไทย</button><button type="button" data-lang="en" lang="en">English</button></div><span id="home-who"></span><button class="btn btn-quiet" data-logout>ออกจากระบบ</button></div>
   </header>
   <div class="home">
     <main class="sheet-paper home-main">
       <div class="home-actions">
+        <div class="home-ai"><div><b>เล่นเลย ไม่ต้องมี DM</b><p class="hint" id="ai-note"></p></div><button type="button" class="btn btn-me btn-lg" id="btn-ai-home">เลือกเรื่องแล้วเริ่ม</button></div>
         <form id="form-join">
-          <label for="join-code">เข้าห้องด้วยรหัสจาก DM</label>
-          <div class="row gap8"><input id="join-code" class="code-input" maxlength="5" placeholder="ABCDE" autocomplete="off" spellcheck="false"><button class="btn btn-main">เข้าห้อง</button></div>
+          <label for="join-code">เพื่อนส่งรหัสห้องมาให้</label>
+          <div class="row gap8"><input id="join-code" class="code-input" maxlength="5" placeholder="ABCDE" autocomplete="off" spellcheck="false"><button class="btn">เข้าห้อง</button></div>
         </form>
         <form id="form-create">
-          <label for="create-name">เปิดโต๊ะใหม่ในฐานะ DM</label>
-          <div class="row gap8"><input id="create-name" maxlength="50" placeholder="ชื่อห้องหรือชื่อแคมเปญ"><button class="btn btn-main" id="btn-create">เปิดโต๊ะ</button></div>
+          <label for="create-name">ฉันจะเป็น DM ให้เพื่อน</label>
+          <div class="row gap8"><input id="create-name" maxlength="50" placeholder="ชื่อห้องหรือชื่อแคมเปญ"><button class="btn" id="btn-create">เปิดห้อง</button></div>
           <p class="hint" id="create-note"></p>
         </form>
-        <div class="home-ai"><div><b>ไม่มีใครเป็น DM ก็เล่นได้</b><p class="hint" id="ai-note"></p></div><button type="button" class="btn btn-main" id="btn-ai-home">เล่นกับ DM เอไอ</button></div>
       </div>
-      <h2>โต๊ะของฉัน</h2>
+      <h2>ห้องของฉัน</h2>
       <div id="my-rooms" class="room-list"></div>
       <details id="dm-users-panel" class="hidden">
         <summary>ใครเป็น DM ได้บ้าง</summary>
@@ -212,6 +220,7 @@
     <button id="punch" class="punch hidden" title="แตะเพื่อปิด"></button>
     <div id="cheers" class="cheers" aria-live="polite"></div>
     <div id="map-banner" class="map-banner" aria-live="polite"></div>
+      <div id="duel" class="duel hidden" role="group"></div>
   </main>
 
   <aside class="rail" id="rail">
@@ -219,7 +228,7 @@
     <div class="rail-log" id="rail-log">
       <div id="feed" class="feed"></div>
       <form id="form-chat" class="chat-bar">
-        <input id="chat-input" maxlength="500" placeholder="คุยกับโต๊ะ หรือ /r 2d6+3" autocomplete="off" aria-label="ข้อความแชท">
+        <input id="chat-input" maxlength="500" placeholder="คุยกับทุกคน หรือ /r 2d6+3" autocomplete="off" aria-label="ข้อความแชท">
         <button class="btn-ic" aria-label="ส่ง"></button>
       </form>
     </div>
@@ -250,6 +259,7 @@
 <canvas id="dice3d"></canvas>
 <div id="dice-caption" class="dice-caption hidden"></div>
 
+<script src="lang.js"></script>
 <script src="/socket.io/socket.io.js"></script>
 <script src="three.min.js"></script>
 <script src="dice3d.js"></script>
@@ -271,6 +281,10 @@
 <script src="map.js"></script>
 <script src="room.js"></script>
 <script src="board.js"></script>
+<script src="dmkit.js"></script>
+<script src="duel-art.js"></script>
+<script src="duel-fx.js"></script>
+<script src="duel.js"></script>
 <script src="tale.js"></script>
 <script src="ai.js"></script>
 <script src="studio.js"></script>

@@ -78,7 +78,7 @@ module.exports = (S) => {
         const u = uses(); u.n++; u.rooms[room.code] = (u.rooms[room.code] || 0) + 1;
         const go = () => brain().beta.messages.create({
             model: MODEL, max_tokens: 6000,
-            system: [{ type: 'text', text: PROMPT }, { type: 'text', text: bible(room), cache_control: { type: 'ephemeral' } }],
+            system: [{ type: 'text', text: PROMPT }, { type: 'text', text: bible(room) + tongue(room), cache_control: { type: 'ephemeral' } }],
             messages: [{ role: 'user', content: `${text}\n\n${how}` }], output_config: { effort: 'low', format: { type: 'json_schema', schema } },
             ...(plain ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
         }, { timeout: 45000, maxRetries: 1 });
@@ -98,6 +98,7 @@ module.exports = (S) => {
     const heroes = (room) => room.members.filter(k => U(k)?.character), online = (room) => { const on = new Set(socketsIn(room.code).filter(s => !s.data.watch).map(s => s.data.user)); return heroes(room).filter(k => on.has(k)); };
     const level = (room) => { const l = heroes(room).map(k => levelFromXp(U(k).character.xp || 0)); return l.length ? Math.round(l.reduce((a, b) => a + b, 0) / l.length) : 1; };
     const foesFor = (room) => { const lv = level(room); return M.list.filter(m => m.lv !== undefined && m.lv >= lv - 2 && m.lv <= lv + 1 && !/^คน$/.test(m.kind) || (m.kind === 'คน' && m.lv >= lv - 1 && m.lv <= lv + 1)); };
+    const tongue = room => room.lang === 'en' ? '\n\nภาษา: โต๊ะนี้เลือกเล่นเป็นภาษาอังกฤษ ข้อความทุกอย่างที่ผู้เล่นอ่านให้เขียนเป็นภาษาอังกฤษที่อ่านง่ายและเป็นธรรมชาติ ไม่มีภาษาไทยปน ส่วนชื่อที่ต้องส่งกลับในเครื่องมือ เช่น ชื่อมอนสเตอร์หรือแมพ ใช้ตามข้อมูลที่ให้ไว้' : '';
     function bible(room) {
         const t = !room.ai?.free && Stories.view(room, true).tale; if (t) return [`เรื่อง: ${t.name}`, `ความจริงของเรื่อง (ความลับ): ${t.truth || '-'}`, t.goal && `เป้าหมายของปาร์ตี้: ${t.goal}`, 'ตัวละครในเรื่อง:', ...t.cast.map(c => `- ${c.n} (${c.role}) น้ำเสียง: ${c.voice || '-'} ความลับ: ${c.secret || '-'}`)].filter(Boolean).join('\n');
         if (room.ai?.free) { const all = foesFor(room), step = Math.max(1, Math.floor(all.length / 45)); return [`เรื่องที่แต่งสด แนวที่โต๊ะขอ: ${said(room.ai.free.theme || 'ผจญภัยแฟนตาซีที่มีปริศนาและตัวละครน่าจดจำ')}`, `แมพที่มี: ${Places.list.map(p => `${p.id}=${p.n}`).join(', ')}`, `ศัตรูที่ใช้ได้: ${all.filter((_, i) => i % step === 0).slice(0, 45).map(m => m.name).join(', ')}`].join('\n'); }
@@ -138,7 +139,7 @@ module.exports = (S) => {
         for (const s of Battle.fights(room)) if (Battle.on(room, s.id, () => {
             if (room.action?.stage === 'pending') { const a = room.action; return typeof Battle.handle(room, U(room.dm), { type: 'ATK_APPROVE', dc: a.dc, dmg: a.dmg }) !== 'string'; }
             const o = room.combat.order[room.combat.turn]; if (o?.type !== 'player') return false; const ch = U(o.id)?.character, gone = !on.has(o.id), dead = ch?.deathSaves?.f >= 3; if (!gone && !dead) return false;
-            if (!Battle.crew(room, s).some(k => on.has(k) && U(k).character.hp > 0) || !past(j, `turn${s.id}${room.combat.round}:${room.combat.turn}`, dead ? 2500 : 8000)) return false; if (gone) sys(room, `⏭️ ${displayName(o.id)} ไม่อยู่ที่โต๊ะ ข้ามตานี้ไปก่อน`); advanceTurn(room, 1); return true;
+            if (!Battle.crew(room, s).some(k => on.has(k) && U(k).character.hp > 0) || !past(j, `turn${s.id}${room.combat.round}:${room.combat.turn}`, dead ? 2500 : 8000)) return false; if (gone) sys(room, `⏭️ ${displayName(o.id)} ไม่อยู่ในห้อง ข้ามตานี้ไปก่อน`); advanceTurn(room, 1); return true;
         })) did = true;
         // นอกการต่อสู้ไม่มีใครถูกทิ้งไว้บนพื้น
         for (const k of heroes(room)) if (U(k).character.hp <= 0 && !Battle.fightOf(room, k).active && past(j, 'up' + k + (room.event?.t || 0), 3000)) { lift(room, k, .25); sys(room, `🩹 ${displayName(k)} ฟื้นขึ้นมา บาดเจ็บแต่ยังไปต่อได้`, 'good'); did = true; }
@@ -274,10 +275,10 @@ module.exports = (S) => {
         else if (!on && A.on) { A.on = false; A.ask = null; if (A.was) for (const [k, v] of Object.entries(A.was)) v === undefined ? delete room[k] : room[k] = v; sys(room, '📖 DM เอไอหยุดเล่า DM รับช่วงต่อ', 'gold'); }
     }
     const ACTS = {
-        AI_PICK(room, u, p) { const a = room.ai?.on && room.ai.ask; if (!a || a.id !== p.id) return 'ตัวเลือกนี้ผ่านไปแล้ว'; if (!a.list.some(x => x.k === p.k)) return 'ไม่พบตัวเลือกนี้'; if (room.dm === u.key) { a.votes[u.key] = p.k; a.force = p.k; return; } if (!room.members.includes(u.key)) return 'ไม่ได้อยู่ในโต๊ะนี้'; a.votes[u.key] = p.k; },
+        AI_PICK(room, u, p) { const a = room.ai?.on && room.ai.ask; if (!a || a.id !== p.id) return 'ตัวเลือกนี้ผ่านไปแล้ว'; if (!a.list.some(x => x.k === p.k)) return 'ไม่พบตัวเลือกนี้'; if (room.dm === u.key) { a.votes[u.key] = p.k; a.force = p.k; return; } if (!room.members.includes(u.key)) return 'ไม่ได้อยู่ในห้องนี้'; a.votes[u.key] = p.k; },
         AI_SET(room, u, p) {
-            if (!boss(room, u.key)) return 'เฉพาะ DM หรือคนเปิดโต๊ะ'; if (p.on === false && room.host) return 'โต๊ะนี้ไม่มี DM ที่เป็นคน ปิด DM เอไอไม่ได้'; if (p.on !== undefined) power(room, !!p.on); const A = room.ai; if (!A?.on) return;
-            if (p.theme !== undefined) A.theme = str(p.theme, 200).trim(); if (p.again) { jobOf(room).cool = 0; A.err = null; } if (p.free) { if (!smart(room)) return 'แต่งเรื่องสดต้องมีกุญแจเอไอก่อน'; return take(room, 'free', [u.key]); } if (p.story) return take(room, 'story:' + p.story, [u.key]);
+            if (!boss(room, u.key)) return 'เฉพาะ DM หรือคนเปิดห้อง'; if (p.on === false && room.host) return 'ห้องนี้ไม่มี DM ที่เป็นคน ปิด DM เอไอไม่ได้'; if (p.on !== undefined) power(room, !!p.on); const A = room.ai; if (!A?.on) return;
+            if (p.lang) room.lang = p.lang === 'en' ? 'en' : 'th'; if (p.theme !== undefined) A.theme = str(p.theme, 200).trim(); if (p.again) { jobOf(room).cool = 0; A.err = null; } if (p.free) { if (!smart(room)) return 'แต่งเรื่องสดต้องมีกุญแจเอไอก่อน'; return take(room, 'free', [u.key]); } if (p.story) return take(room, 'story:' + p.story, [u.key]);
         },
     };
     function view(room, me) {

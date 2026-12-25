@@ -152,7 +152,7 @@ document.addEventListener('change', async e => {
   if (e.target.id === 'loot-add' && e.target.value) { const i = ROOM.shop.find(x => x.id === e.target.value); (L().d.loot ??= []).push({ ...i, qty: 1 }); e.target.value = ''; draw(true); }
 });
 LIVE.find = () => { const el = $('#lib-list'); if (el) el.innerHTML = libList(); };
-const libList = () => { const l = L(), q = l.q.trim().toLowerCase(), k = LIB[l.tab]; return k.list().filter(x => (!q || (x.name || x.n).toLowerCase().includes(q)) && (!l.f || !k.cut || k.cut[2](x, l.f))).map(x => `<li><button class="${l.id === x.id ? 'on' : ''}" data-do="libopen:${h(x.id)}">${foeArt(x)}<span><b>${h(x.name || x.n)}</b><small>${h(k.sub(x))}</small></span></button></li>`).join('') || `<li class="empty">${l.tab === 'wish' ? 'ยังไม่มีผู้เล่นส่งท่ามา ผู้เล่นคิดท่าได้ที่แท็บการ์ด' : 'ไม่พบ'}</li>`; };
+const libList = () => { const l = L(), q = l.q.trim().toLowerCase(), k = LIB[l.tab]; return k.list().filter(x => seek(q, x.name || x.n) && (!l.f || !k.cut || k.cut[2](x, l.f))).map(x => `<li><button class="${l.id === x.id ? 'on' : ''}" data-do="libopen:${h(x.id)}">${foeArt(x)}<span><b>${h(x.name || x.n)}</b><small>${h(k.sub(x))}</small></span></button></li>`).join('') || `<li class="empty">${l.tab === 'wish' ? 'ยังไม่มีผู้เล่นส่งท่ามา ผู้เล่นคิดท่าได้ที่แท็บการ์ด' : 'ไม่พบ'}</li>`; };
 // ---------- ชุดเสริม: แบ่งของที่สร้างเองเป็นไฟล์ และรับของ DM คนอื่น
 const packCount = (n) => [[n[0], 'มอนสเตอร์', 'ตัว'], [n[1], 'คาถา', 'ใบ'], [n[2], 'ของ', 'ชิ้น']].filter(x => x[0]).map(([c, t, u]) => `${t} ${c} ${u}`).join(' '), PACK_PICS = /^data:image\/(png|jpeg|webp);base64,/;
 const asData = (id) => fetch(img(id)).then(r => r.ok ? r.blob() : null).then(b => b && new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); })).catch(() => null);
@@ -186,5 +186,5 @@ function drawLibrary(force) {
 }
 
 // ------------------------------------------------------------------ หน้าเข้าสู่ระบบ: การ์ดจริงจากในเกม
-$('#auth-fan').innerHTML = [{ n: 'ลูกไฟ', icon: 'fireball', fx: 'fire', kind: 'save', dmg: '8d6', cost: 5, range: 150 }, { n: 'ก้าวหมอก', icon: 'teleport', fx: 'arcane', kind: 'teleport', cost: 2, range: 30 }, null, { n: 'รักษาบาดแผล', icon: 'healing', fx: 'heal', kind: 'heal', dmg: '1d8', cost: 1, range: 5 }, { n: 'ยิงเล็ง', icon: 'bullseye', fx: 'arrow', kind: 'attack', dmg: 'W', cost: 1, range: 'W' }].map(s => s ? card(s, { tag: 'div', tip: '' }) : '<div class="card blank"><span class="pen">เตะโต๊ะ<br>ใส่ก็อบลิน</span><small>ทำอะไรก็ได้</small></div>').join('');
+$('#auth-fan').innerHTML = [...new Set(Heroes.LIST.map(x => x[0]))].sort(() => Math.random() - .5).slice(0, 5).map(a => `<img src="/art/${a}.svg" alt="">`).join('');
 $('#modal [data-close].modal-x').innerHTML = ui('x');

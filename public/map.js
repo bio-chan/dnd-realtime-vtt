@@ -5,7 +5,7 @@
    ===================================================================== */
 window.BattleMap = (() => {
   const TS = 56, wrap = document.getElementById('map-wrap'), cv = document.getElementById('map-canvas'), cx = cv.getContext('2d');
-  const REDUCED = matchMedia('(prefers-reduced-motion: reduce)');
+  const REDUCED = { get matches() { return calmNow(); } };
   const cam = { x: 5, y: 5, z: 44, tx: null, ty: null }; let W = 0, H = 0, DPR = 1;
   let M = null, mapId = null, mode = null, hover = null, selected = null, sig = '', reachInfo = null, shake = 0;
   const disp = new Map(), parts = [], draws = [], anims = new Set(), q = []; let running = false;
@@ -55,7 +55,7 @@ window.BattleMap = (() => {
   const DOOR = { '+': ['ประตู', 'door'], '/': ['ประตูที่เปิดอยู่', 'open'], X: ['ประตูที่ล็อกอยู่', 'locked'], C: ['หีบ', 'chest'] };
   function findThings() {
     const out = [], seen = (x, y) => M.cells[y * M.w + x] !== '?';
-    for (const p of M.props || []) if (p.can) out.push({ u: { prop: p.id }, k: 'prop', n: p.tx || 'ของตรงนี้', ic: p.ic, cx: p.x + p.s / 2, cy: p.y + p.s / 2, bx: p.x + p.s - .1, by: p.y + .1, r: p.s / 2 });
+    for (const p of M.props || []) if (p.can || ROOM.isDM && (p.ev || p.hide)) out.push({ u: { prop: p.id }, k: 'prop', n: p.tx || 'ของตรงนี้', ic: p.ic, cx: p.x + p.s / 2, cy: p.y + p.s / 2, bx: p.x + p.s - .1, by: p.y + .1, r: p.s / 2 });
     for (let i = 0; i < M.cells.length; i++) { const d = DOOR[M.cells[i]], x = i % M.w, y = i / M.w | 0; if (d) out.push({ u: { x, y }, k: d[1], n: d[0], cx: x + .5, cy: y + .5, bx: x + .88, by: y + .12, r: .5 }); if (M.walls) for (const side of ['r', 'b']) { const v = Grid.edge(M, x, y, side); if (v < 2 || !seen(x, y)) continue; const X = x + (side === 'r' ? 1 : .5), Y = y + (side === 'r' ? .5 : 1); out.push({ u: { x, y, side }, k: v === 3 ? 'open' : 'door', n: v === 3 ? 'ประตูที่เปิดอยู่' : 'ประตู', cx: X, cy: Y, bx: X, by: Y, r: .4 }); } }
     things = out; if (touch && !out.some(t => same(t.u, touch)) && !(ROOM.isDM && (M.props || []).some(p => p.id === touch.prop))) touch = null;
   }
@@ -262,6 +262,7 @@ window.BattleMap = (() => {
     await sleep(dur);
   }
   async function play(f) {
+    if (['hit', 'aoe', 'burst'].includes(f.k)) askCalm();
     if (f.dice && prefs.anim) await sleep(1050);
     switch (f.k) {
       case 'move': {
@@ -308,15 +309,15 @@ window.BattleMap = (() => {
       case 'combat': sfx('drums'); banner('เริ่มการต่อสู้!', 'bad'); return sleep(900);
       case 'victory': sfx('win'); setTimeout(() => banner('ชัยชนะ!', 'gold'), 1100); for (let i = 0; i < 40; i++) setTimeout(() => { const v = view(); spray(v.x0 + Math.random() * (v.x1 - v.x0), v.y0 + .5, 2, ['#ffd76a', '#8cc276', '#ff9a80', '#8fc0dd'], { glow: false, g: 1.6, speed: 1.4, life: 2.4, r: .1, star: true }); }, i * 30); return;
       case 'scene': banner(f.name, 'gold'); return;
-      case 'turn': { const me = f.id === mine(); if (M.tokens[f.id]) follow([M.tokens[f.id].x, M.tokens[f.id].y]); if (me) sfx('turn'); if (me || f.id[0] === 'm') banner(me ? 'ตาของคุณ!' : f.name === '???' ? 'มีบางอย่างขยับในความมืด' : `ตาของ ${f.name}`, me ? 'good' : 'bad', !me); return sleep(me ? 500 : 250); }
+      case 'turn': { const me = f.id === mine(); if (me && !ROOM.isDM) faceOff(f.id); else if (M.tokens[f.id]) follow([M.tokens[f.id].x, M.tokens[f.id].y]); if (me) sfx('turn'); banner(me ? 'ตาของคุณ!' : f.name === '???' ? 'มีบางอย่างขยับในความมืด' : `ตาของ${f.name}`, me ? 'good' : f.id[0] === 'm' ? 'bad' : 'pal', !me); return sleep(me ? 500 : 250); }
     }
   }
   function land(d, x, y, dur) { const x0 = d.x, y0 = d.y, h0 = d.hop || 0, to = d.to = { x, y }; return anim(REDUCED.matches ? 20 : dur, p => { if (d.to !== to) return; if (p >= 1) d.to = null; const e = 1 - (1 - p) ** 3; d.x = x0 + (x - x0) * e; d.y = y0 + (y - y0) * e; d.hop = h0 * (1 - e); d.tilt = 0; if (p >= 1) sfx('step'); }); }
   function death(id, p) { const d = D(id); if (d) { d.down = true; d.fall = 0; anim(480, k => { d.fall = k; }); } spray(p.x, p.y, 26, id[0] === 'm' ? ['#7a2f24', '#c75a45', '#3a1a14'] : ['#8a93a0', '#5b626d'], { glow: false, speed: 2.2, life: .9, r: .13 }); }
   async function pump() {
     if (running) return; running = true;
-    while (q.length) { if (q.length > 60 || document.hidden) { q.length = 0; break; } try { await play(q.shift()); } catch (e) { console.error(e); } }
-    running = false; settle();
+    while (q.length) { if (q.length > 60 || document.hidden) { q.length = 0; break; } try { const f = q.shift(); await Promise.all([play(f), hooks.show?.(f)]); } catch (e) { console.error(e); } }
+    running = false; settle(); hooks.idle?.();
   }
   function settle() {     // จบคิวแล้ว: ทุกตัวอยู่ตรงกับสถานะจริงจากเซิร์ฟเวอร์
     if (!M || running) return; const live = new Set();
@@ -337,6 +338,12 @@ window.BattleMap = (() => {
   function center(id) { fitted = false; const t = M?.tokens[id] || M?.tokens[mine()] || M?.tokens[curId()] || M?.tokens[Object.keys(M?.tokens || {}).find(k => k[0] === 'p')]; if (t) { cam.tx = PX(t) + t.size / 2; cam.ty = PY(t) + t.size / 2; } else if (M) { cam.tx = M.w / 2; cam.ty = M.h / 2; } }
   function zoom(k, px = W / 2, py = H / 2) { const z = Math.max(8, Math.min(110, cam.z * k)), wx = cam.x + (px - W / 2) / cam.z, wy = cam.y + (py - H / 2) / cam.z; cam.z = z; cam.x = wx - (px - W / 2) / z; cam.y = wy - (py - H / 2) / z; cam.tx = null; fitted = false; clampCam(); }
   const toWorld = (px, py) => ({ x: cam.x + (px - W / 2) / cam.z, y: cam.y + (py - H / 2) / cam.z }), toCell = (px, py) => { const w = toWorld(px, py); return { x: Math.floor(w.x), y: Math.floor(w.y) }; };
+  // ถึงตาเรา: ให้เห็นทั้งเราและศัตรู หลุดขอบก็ถอยกล้อง ตัวเล็กจนแตะยากก็ซูมเข้า
+  function faceOff(id) {
+    const all = Object.entries(M.tokens).filter(([k, t]) => t && (k === id || k[0] === 'm')).map(([, t]) => t), cx = cam.tx ?? cam.x, cy = cam.ty ?? cam.y, hw = W / 2 / cam.z, hh = H / 2 / cam.z, out = (t) => t.x < cx - hw + 1 || t.y < cy - hh + 1 || t.x > cx + hw - 2 || t.y > cy + hh - 2; if (drag || !M.tokens[id] || (cam.z >= 40 && !all.some(out))) return;
+    const xs = all.map(t => t.x), ys = all.map(t => t.y), x0 = Math.min(...xs), x1 = Math.max(...xs) + 1, y0 = Math.min(...ys), y1 = Math.max(...ys) + 1, z = Math.min(W / (x1 - x0 + 3), H / (y1 - y0 + 3)); if (z < 26) return follow([M.tokens[id].x, M.tokens[id].y]);
+    fitted = false; cam.z = Math.min(Math.max(cam.z, 50), z); cam.tx = (x0 + x1) / 2; cam.ty = (y0 + y1) / 2;
+  }
   function fit() { fitted = true; cam.z = Math.max(8, Math.min(60, Math.min(W / (M.w + 1.2), H / (M.h + 1.2)))); cam.tx = M.w / 2; cam.ty = M.h / 2; }
 
   // ---------------------------------------------------------------- frame
@@ -387,7 +394,7 @@ window.BattleMap = (() => {
       const pim = p.im && image(p.im); if (pim) { const k = Math.min(p.s / pim.naturalWidth, p.s / pim.naturalHeight), w = pim.naturalWidth * k, hh = pim.naturalHeight * k; cx.drawImage(pim, cxx - w / 2, cy - hh / 2, w, hh); }
       if (p.ic && ICONS[p.ic]) { const dark = p.c === 1; cx.save(); cx.translate(cxx - p.s * .46, cy - p.s * .46); cx.scale(p.s * .92 / 512, p.s * .92 / 512); cx.lineJoin = 'round'; cx.lineWidth = 34 / p.s; cx.strokeStyle = dark ? 'rgba(20,24,20,.75)' : 'rgba(244,243,232,.8)'; cx.stroke(path(p.ic)); cx.fillStyle = PROP_C[p.c] || PROP_C[0]; cx.fill(path(p.ic)); cx.restore(); }
       if (p.tx) { const pic = p.ic || p.im, fs = pic ? .28 : .24 + p.s * .1; cx.font = `600 ${fs}px ${FONT}`; cx.textAlign = 'center'; const w = cx.measureText(p.tx).width + fs * .9, y = pic ? p.y + p.s + .02 : cy - fs * .75; cx.fillStyle = 'rgba(246,247,243,.92)'; cx.fillRect(cxx - w / 2, y, w, fs * 1.5); cx.fillStyle = pic ? '#1b221e' : p.c && p.c !== 1 && p.c !== 5 ? PROP_C[p.c] : '#1b221e'; cx.fillText(p.tx, cxx, y + fs * 1.08); }
-      if (p.note) { cx.fillStyle = '#f0b51e'; cx.beginPath(); cx.arc(p.x + p.s - .1, p.y + .1, .1, 0, 7); cx.fill(); }
+      if (p.ev) { const bx = p.x + p.s - .1, by = p.y + .1; cx.globalAlpha = 1; cx.fillStyle = p.ev.used ? '#8a928c' : '#f0b51e'; cx.strokeStyle = '#1b221e'; cx.lineWidth = .03; cx.beginPath(); cx.arc(bx, by, .19, 0, 7); cx.fill(); cx.stroke(); glyph(cx, p.ev.on === 'step' ? 'footprints' : 'sparkles', bx, by, .25, '#1b221e'); } else if (p.note) { cx.fillStyle = '#f0b51e'; cx.beginPath(); cx.arc(p.x + p.s - .1, p.y + .1, .1, 0, 7); cx.fill(); }
       if (edit && propSel === p.id) { cx.strokeStyle = '#f0b51e'; cx.lineWidth = .06; cx.strokeRect(p.x, p.y, p.s, p.s); } cx.globalAlpha = 1;
     }
   }
@@ -452,12 +459,19 @@ window.BattleMap = (() => {
     if (im) { if (i.look?.flip) g.scale(-1, 1); const w = im.naturalWidth, hh = im.naturalHeight, k = Math.min(w, hh) / Math.max(1, i.look?.scale || 1); g.imageSmoothingQuality = 'high'; g.drawImage(im, (w - k) / 2, Math.max(0, (hh - k) / 4), k, k, -r, -r, r * 2, r * 2); if (i.look?.flip) g.scale(-1, 1); } else if (i.glyph) glyph(g, i.glyph, 0, 0, r * 1.32, '#f2eee1'); else { g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = i.foe ? '#f2eee1' : i.tint[2]; g.font = `700 ${r * 1.05}px ${FONT}`; g.fillText(i.icon, 0, r * .08); }
     if (o.down) { g.fillStyle = 'rgba(12,14,13,.55)'; g.fillRect(-r, -r, r * 2, r * 2); } if (o.flash > 0) { g.fillStyle = `rgba(255,240,225,${o.flash * .75})`; g.fillRect(-r, -r, r * 2, r * 2); } g.restore();
   }
+  const MARKS = [[/Burning/, 'fire', 'rgba(255,110,40,.3)'], [/Slowed|Frozen/, 'ice', 'rgba(130,210,255,.34)'], [/Poisoned/, 'poison', 'rgba(130,200,60,.28)'], [/Petrified/, '', 'rgba(130,130,130,.55)']];
+  function statusFx(i, x, y, r, stand) {
+    for (const [re, k, c] of MARKS) {
+      if (!i.statuses.some(s => re.test(s))) continue; if (!stand) { cx.fillStyle = c; cx.beginPath(); cx.arc(0, 0, r, 0, 7); cx.fill(); }
+      if (k && !REDUCED.matches && Math.random() < (k === 'fire' ? .5 : .12)) spray(x + (Math.random() - .5) * r * 1.3, y + (k === 'ice' ? -r * .3 : r * .5), 1, FX[k], { speed: .3, rise: k === 'ice' ? .4 : k === 'fire' ? -1.6 : -.8, life: k === 'fire' ? .6 : .9, r: k === 'fire' ? .13 : .07, star: k === 'ice' });
+    }
+  }
   function drawToken(id, T) {
     const d = D(id), i = info(id), t = M.tokens[id]; if (!i) return; const stand = i.look?.style === 'stand', size = t?.size || 1, r = size * .42, x = d.x + size / 2 + (d.ox || 0), y0 = d.y + size / 2 + (d.oy || 0), y = y0 - (d.hop || 0), cur = curId() === id && !d.down;
     cx.save(); cx.globalAlpha = t?.hidden ? .45 : 1; if (!stand) { cx.fillStyle = 'rgba(0,0,0,.42)'; cx.beginPath(); cx.ellipse(x + .03, y0 + r * .55, r * 1.02, r * .62, 0, 0, 7); cx.fill(); }
     if (cur) { cx.save(); cx.translate(x, y0); cx.rotate(T * .8); cx.strokeStyle = '#f7f3e2'; cx.lineWidth = .07; cx.setLineDash([r * .55, r * .35]); cx.beginPath(); cx.arc(0, 0, r + .11 + Math.sin(T * 4) * .02, 0, 7); cx.stroke(); cx.restore(); }
     cx.translate(x, y); const sc = d.scale ?? 1; cx.scale(sc, sc); if (d.fall) { cx.rotate(d.fall * .5); cx.globalAlpha *= 1 - d.fall * .42; cx.scale(1 - d.fall * .14, 1 - d.fall * .14); }
-    (stand ? paintStand : paintCoin)(cx, i, size, { face: d.face, tilt: d.tilt, flash: d.flash, down: d.down });
+    (stand ? paintStand : paintCoin)(cx, i, size, { face: d.face, tilt: d.tilt, flash: d.flash, down: d.down }); if (!d.down && i.statuses?.length) statusFx(i, x, y, r, stand);
     if (d.down) { cx.strokeStyle = '#d9644c'; cx.lineWidth = .08 * size; cx.beginPath(); cx.moveTo(-r * .4, -r * .4); cx.lineTo(r * .4, r * .4); cx.moveTo(r * .4, -r * .4); cx.lineTo(-r * .4, r * .4); cx.stroke(); }
     cx.restore();
   }
@@ -479,7 +493,7 @@ window.BattleMap = (() => {
   const fillCells = (list, c) => { cx.fillStyle = c; for (const [x, y] of list) cx.fillRect(x + .03, y + .03, .94, .94); };
   function outline(set, c) { cx.strokeStyle = c; cx.lineWidth = .06; cx.beginPath(); for (const k of set) { const x = k % M.w, y = (k - x) / M.w; if (!set.has(k - M.w)) { cx.moveTo(x, y); cx.lineTo(x + 1, y); } if (!set.has(k + M.w)) { cx.moveTo(x, y + 1); cx.lineTo(x + 1, y + 1); } if (x === 0 || !set.has(k - 1)) { cx.moveTo(x, y); cx.lineTo(x, y + 1); } if (x === M.w - 1 || !set.has(k + 1)) { cx.moveTo(x + 1, y); cx.lineTo(x + 1, y + 1); } } cx.stroke(); }
   function label(x, y, text, bad) { const fs = Math.max(.24, 14 / cam.z); cx.font = `600 ${fs}px ${FONT}`; cx.textAlign = 'center'; const w = cx.measureText(text).width + fs; cx.fillStyle = bad ? '#8f2115' : '#1b221e'; cx.fillRect(x - w / 2, y - fs * 1.1, w, fs * 1.6); cx.fillStyle = '#ffffff'; cx.fillText(text, x, y); }
-  function aimArea() { if (!mode?.spell?.shape || !hover) return null; const f = M.tokens[mode.from]; return f && Grid.area(M, { shape: mode.spell.shape, size: Math.max(1, Math.round(mode.spell.size / 5)) }, f, hover); }
+  function aimArea() { const self = mode?.spell?.shape === 'self'; if (!mode?.spell?.shape || (!hover && !self)) return null; const f = M.tokens[mode.from]; return f && Grid.area(M, { shape: mode.spell.shape, size: Math.max(1, Math.round(mode.spell.size / 5)) }, f, self ? f : hover); }
   // ตาเราและยังไม่ได้หยิบการ์ด: วงศัตรูที่แตะแล้วตีได้เลย
   const foesNear = (range) => { const f = M.tokens[mine()], s = new Set(); if (f) for (const [id, t] of Object.entries(M.tokens)) if (id[0] === 'm' && info(id)?.foe && !info(id).ally && !info(id).down && (casual() || Grid.dist(f, t) * 5 <= range)) s.add(id); return s; };
   const inRange = (id) => { if (casual()) return true; const f = M.tokens[mode.from]; return f && Grid.dist(f, M.tokens[id]) * 5 <= mode.range * (mode.k === 'attack' && mode.range > 10 ? 3 : 1); };
@@ -518,10 +532,10 @@ window.BattleMap = (() => {
     if (box) { cx.fillStyle = 'rgba(240,181,30,.16)'; cx.strokeStyle = '#f0b51e'; cx.lineWidth = 2 / cam.z; const x = Math.min(box.a.x, box.b.x), y = Math.min(box.a.y, box.b.y), w = Math.abs(box.a.x - box.b.x), hh = Math.abs(box.a.y - box.b.y); cx.fillRect(x, y, w, hh); cx.strokeRect(x, y, w, hh); }
     if (fileOver) { if (fileOver.id && M.tokens[fileOver.id]) { const t = M.tokens[fileOver.id]; cx.strokeStyle = '#f0b51e'; cx.lineWidth = .1; cx.beginPath(); cx.arc(PX(t) + t.size / 2, PY(t) + t.size / 2, t.size * .52, 0, 7); cx.stroke(); } }
     if (drag?.prop && drag.moved && hv) { const p = M.props.find(q => q.id === drag.prop); if (p) { cx.strokeStyle = '#f0b51e'; cx.lineWidth = .07; cx.strokeRect(hv.x - drag.ox, hv.y - drag.oy, p.s, p.s); } }
-    { const dr = hv && !hv.note && !hv.id && !mode && !edit && doorNear(hv); if (dr) { hv.note = asking() ? 'กดเพื่อขอ DM' : dr.open ? 'กดเพื่อปิดประตู' : 'กดเพื่อเปิดประตู'; const [a, b, c, d] = edgeLine(dr); cx.strokeStyle = '#ffe48a'; cx.lineWidth = .07; cx.strokeRect(Math.min(a, c) - .14, Math.min(b, d) - .14, Math.abs(a - c) + .28, Math.abs(b - d) + .28); } }
+    { const dr = hv && !hv.note && !hv.id && !mode && !edit && doorNear(hv); if (dr) { hv.note = asking() ? 'กดเพื่อเลือกว่าจะทำอะไร' : dr.open ? 'กดเพื่อปิดประตู' : 'กดเพื่อเปิดประตู'; const [a, b, c, d] = edgeLine(dr); cx.strokeStyle = '#ffe48a'; cx.lineWidth = .07; cx.strokeRect(Math.min(a, c) - .14, Math.min(b, d) - .14, Math.abs(a - c) + .28, Math.abs(b - d) + .28); } }
     if (mode?.k === 'edge' && hv) { const l = stroke?.edge ? edgeList(stroke.edge, { x: hv.fx, y: hv.fy }, mode.shape) : edgeList({ x: hv.fx, y: hv.fy }, { x: hv.fx, y: hv.fy }); cx.lineCap = 'round'; cx.strokeStyle = mode.v === 1 ? '#f0b51e' : mode.v ? '#e08a3a' : '#ffffff'; cx.lineWidth = .13; cx.beginPath(); for (const e of l) { const [a, b, c, d] = edgeLine(e); cx.moveTo(a, b); cx.lineTo(c, d); } cx.stroke(); hv.note = { 1: 'กำแพง', 2: 'ประตู', 0: 'ลบเส้น' }[mode.v]; }
-    if (hv && !hv.note && !hv.id && !mode && !edit && !ROOM.isDM) { const t = thingAt(hv); if (t?.u.prop) hv.note = 'กดเพื่อขอ DM'; }
-    if (hv && !hv.note && !hv.id && !mode && !edit) { const c = Grid.at(M, hv.x, hv.y); if ('+X/C'.includes(c)) { hv.note = asking() ? 'กดเพื่อขอ DM' : { '+': 'คลิกเพื่อเปิดประตู', X: 'ประตูล็อก คลิกเพื่อลองพัง (13+)', '/': 'คลิกเพื่อปิดประตู', C: 'คลิกเพื่อเปิดหีบ' }[c]; cx.strokeStyle = '#ffe48a'; cx.lineWidth = .06; cx.strokeRect(hv.x + .05, hv.y + .05, .9, .9); } else if ('":~L'.includes(c)) hv.note = Grid.TILES[c].n; }
+    if (hv && !hv.note && !hv.id && !mode && !edit && !ROOM.isDM) { const t = thingAt(hv); if (t?.u.prop) hv.note = 'กดเพื่อเลือกว่าจะทำอะไร'; }
+    if (hv && !hv.note && !hv.id && !mode && !edit) { const c = Grid.at(M, hv.x, hv.y); if ('+X/C'.includes(c)) { hv.note = asking() ? 'กดเพื่อเลือกว่าจะทำอะไร' : { '+': 'คลิกเพื่อเปิดประตู', X: 'ประตูล็อก คลิกเพื่อลองพัง (13+)', '/': 'คลิกเพื่อปิดประตู', C: 'คลิกเพื่อเปิดหีบ' }[c]; cx.strokeStyle = '#ffe48a'; cx.lineWidth = .06; cx.strokeRect(hv.x + .05, hv.y + .05, .9, .9); } else if ('":~L'.includes(c)) hv.note = Grid.TILES[c].n; }
     cx.restore(); if (hv?.note) { const { x, y, note, bad } = hv; shapeTop(() => label(x + .5, y - .22, note, bad)); } if (hv) { hv.note = ''; hv.bad = false; }
   }
   const shapeTop = (fn) => draws.push({ t0: now(), dur: 12, fn, after: true });
@@ -614,7 +628,7 @@ window.BattleMap = (() => {
     const m = mode; if (m.k === 'attack') { if (!id || (id[0] === m.from[0])) return toast(`${TAP()}ศัตรูที่จะโจมตี`, 'bad'); if (await m.go(id)) setMode(null); return; }
     const sp = m.spell; if (!sp.shape && !['teleport', 'summon'].includes(sp.kind) && !id) return toast(`${TAP()}${m.friendly ? 'เพื่อน' : 'ศัตรู'}ที่จะใช้ท่านี้`, 'bad'); if (await act('CAST', { spell: sp.id, target: id || undefined, x, y, up: m.up || undefined })) setMode(null);
   }
-  addEventListener('keydown', e => {
+  addEventListener('keydown', e => { if (hooks.covered?.()) return;
     if (!M || !wrap.offsetParent || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || !document.getElementById('modal').classList.contains('hidden') || !document.getElementById('shop-page').classList.contains('hidden') || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'Escape') { if (multi.size || picking) { multi.clear(); picking = false; hooks.multi?.(0); } else if (mode) hooks.cancel ? hooks.cancel() : setMode(null); else if (touch) { touch = null; hooks.touch?.(null); } else if (selected) { selected = null; calcReach(); hooks.select(null); } return; } if (e.code === 'KeyC') return center(); if (edit) return;
     const v = { ArrowUp: [0, -1], KeyW: [0, -1], ArrowDown: [0, 1], KeyS: [0, 1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0], KeyQ: [-1, -1], KeyE: [1, -1], KeyZ: [-1, 1], KeyX: [1, 1] }[e.code]; if (!v || !M.tokens[actor()]) return; e.preventDefault(); if (steps.length < (e.repeat ? 1 : 6)) steps.push(v); walkKeys();
@@ -631,7 +645,7 @@ window.BattleMap = (() => {
   new ResizeObserver(resize).observe(wrap);
   function update() {
     const fresh = ROOM.code + ROOM.map.id !== mapId; M = ROOM.map; if (!W) resize();
-    if (fresh) { mapId = ROOM.code + M.id; disp.clear(); parts.length = draws.length = 0; q.length = 0; sig = ''; selected = null; mode = null; multi.clear(); hooks.mode(null); drawFog.done = false; if (Object.keys(M.tokens).length) { const whole = Math.min(W / (M.w + 1.2), H / (M.h + 1.2)); cam.z = Math.max(26, Math.min(48, W / 17)); edit || whole >= (ROOM.isDM ? 19 : 26) ? fit() : center();      // แมพที่เห็นทั้งแผ่นแล้วยังชัดก็โชว์ทั้งแผ่นเลย
+    if (fresh) { mapId = ROOM.code + M.id; disp.clear(); parts.length = draws.length = 0; q.length = 0; sig = ''; selected = null; mode = null; multi.clear(); hooks.mode(null); drawFog.done = false; if (Object.keys(M.tokens).length) { const whole = Math.min(W / (M.w + 1.2), H / (M.h + 1.2)); cam.z = Math.max(26, Math.min(48, W / 17)); edit || whole >= (ROOM.isDM ? 19 : 26) ? fit() : center(); if (!ROOM.isDM && ROOM.combat.active && curId() === mine()) faceOff(mine());      // แมพที่เห็นทั้งแผ่นแล้วยังชัดก็โชว์ทั้งแผ่นเลย
       if (cam.tx !== null) { cam.x = cam.tx; cam.y = cam.ty; cam.tx = null; clampCam(); } } else fit(); }
     const s = M.id + M.cells + (M.walls || '') + M.theme + M.bg + ROOM.isDM + (M.fresh ? edit : ''); if (s !== sig) { sig = s; buildStatic(); } buildFog(fresh);
     if (selected && !M.tokens[selected]) { selected = null; hooks.select(null); } if (mode?.from && (!M.tokens[mode.from] || (ROOM.combat.active && curId() !== mode.from))) setMode(null);
@@ -644,7 +658,7 @@ window.BattleMap = (() => {
   function paintAt(g, i, x, y, cell) { g.save(); g.translate(x, y); g.scale(cell, cell); paintStand(g, i, 1); g.restore(); }
   function preview(c, i, o = {}) { const g = c.getContext('2d'), k = devicePixelRatio || 1, w = c.clientWidth * k, hh = c.clientHeight * k; if (!w) return; c.width = w; c.height = hh; const z = Math.min(w, hh) / (i.look?.style === 'stand' ? 2.25 * Math.max(1, (i.look.scale || 1) * .85) : 1.25); g.setTransform(z, 0, 0, z, w / 2, hh * (i.look?.style === 'stand' ? .77 : .5)); (i.look?.style === 'stand' ? paintStand : paintCoin)(g, i, 1, o); }
   const over = (e) => { const r = cv.getBoundingClientRect(), w = toWorld(e.clientX - r.left, e.clientY - r.top); return M && Grid.inside(M, w.x | 0, w.y | 0) ? { ...w, id: tokenAt(w.x, w.y) } : null; };
-  return { preview, paintAt, info, banner, get picture() { return stat; }, get dragging() { return !!drag?.go; }, clearMulti() { multi.clear(); picking = false; hooks.multi?.(0); }, get picking() { return picking; }, set picking(v) { picking = v; if (v) { mode = null; selected = null; hooks.select(null); } else multi.clear(); hooks.multi?.(multi.size); }, over, ready: (id) => !!sprite(id), set fileOver(v) { fileOver = v; }, get multi() { return [...multi]; }, PROP_C, get edit() { return edit; }, set edit(v) { edit = v; selected = propSel = touch = null; mode = null; if (M) calcReach(); }, get prop() { return propSel; }, set prop(v) { propSel = v; }, pick(id) { selected = id; if (id) touch = null; calcReach(); }, update, reset, setMode, zoom, center, fit, hooks, targetToken: (id) => aimAt(id), get mode() { return mode; }, get selected() { return selected; }, get touch() { return touch; }, set touch(u) { touch = u; if (u) selected = null; }, thing: () => { const t = touch && things.find(q => same(q.u, touch)); return t || (touch?.prop ? { u: touch, k: 'prop' } : null); }, near(max = 4) { const t = M?.tokens[mine()]; return t ? things.map(q => ({ ...q, d: Math.hypot(q.cx - PX(t) - .5, q.cy - PY(t) - .5) })).filter(q => q.d <= 7).sort((a, b) => a.d - b.d).slice(0, max) : []; },
+  return { preview, paintAt, info, banner, get picture() { return stat; }, get dragging() { return !!drag?.go; }, clearMulti() { multi.clear(); picking = false; hooks.multi?.(0); }, get picking() { return picking; }, set picking(v) { picking = v; if (v) { mode = null; selected = null; hooks.select(null); } else multi.clear(); hooks.multi?.(multi.size); }, over, ready: (id) => !!sprite(id), set fileOver(v) { fileOver = v; }, get multi() { return [...multi]; }, PROP_C, get edit() { return edit; }, set edit(v) { edit = v; selected = propSel = touch = null; mode = null; if (M) calcReach(); }, get prop() { return propSel; }, set prop(v) { propSel = v; }, pick(id) { selected = id; if (id) touch = null; calcReach(); }, update, reset, setMode, zoom, center, fit, hooks, busy: () => running, stepTo: (id, ft) => { const R = reachInfo, t = M?.tokens[mine()], k = M?.tokens[id]; if (!t || !k) return null; if (Grid.dist(t, k) * 5 <= ft) return { x: t.x, y: t.y, here: true }; if (!R || R.id !== mine() || R.free) return null; let best = null; for (const c of R.r.stops) { const x = c % M.w, y = (c - x) / M.w, cost = R.r.cost.get(c); if (Grid.dist({ ...t, x, y }, k) * 5 <= ft && (!best || cost < best.cost)) best = { x, y, cost }; } return best; }, targetToken: (id) => aimAt(id), castHere() { const f = M?.tokens[mode?.from]; return f && aimAt(null, f.x, f.y); }, get inAim() { return targets()?.size || 0; }, get mode() { return mode; }, get selected() { return selected; }, get touch() { return touch; }, set touch(u) { touch = u; if (u) selected = null; }, thing: () => { const t = touch && things.find(q => same(q.u, touch)); return t || (touch?.prop ? { u: touch, k: 'prop' } : null); }, near(max = 4) { const t = M?.tokens[mine()]; return t ? things.map(q => ({ ...q, d: Math.hypot(q.cx - PX(t) - .5, q.cy - PY(t) - .5) })).filter(q => q.d <= 7).sort((a, b) => a.d - b.d).slice(0, max) : []; },
     touchPos() { const t = things.find(q => same(q.u, touch)) || (() => { const p = (M?.props || []).find(q => q.id === touch?.prop); return p && { cx: p.x + p.s / 2, cy: p.y + p.s / 2, r: p.s / 2 }; })(); return t ? { x: W / 2 + (t.cx - cam.x) * cam.z, y: H / 2 + (t.cy - cam.y) * cam.z, r: t.r * cam.z, w: W, h: H } : null; },
     canGo(u) { const p = u?.prop ? M.props.find(q => q.id === u.prop) : u; return !!p && canWalk() && !!actor() && !ROOM.lockMove && (casual() ? !Grid.opaque(M, Math.floor(p.x), Math.floor(p.y)) : !!reachInfo?.r.stops.has(Math.floor(p.y) * M.w + Math.floor(p.x))); }, goTo(u) { const p = u?.prop ? M.props.find(q => q.id === u.prop) : u; if (p) act('MOVE', { id: actor() || undefined, x: Math.floor(p.x), y: Math.floor(p.y) }); }, get cam() { return { x: Math.round(cam.x), y: Math.round(cam.y), z: cam.z }; }, tokenPos(id) { const t = M?.tokens[id], d = D(id); return t && d ? { x: W / 2 + (d.x + t.size / 2 - cam.x) * cam.z, y: H / 2 + (d.y + t.size / 2 - cam.y) * cam.z, r: t.size * cam.z / 2, w: W, h: H } : null; }, screenOf(x, y) { return [W / 2 + (x + .5 - cam.x) * cam.z, H / 2 + (y + .5 - cam.y) * cam.z]; }, moveLeft: () => { const a = actor(); return a ? moveLeft(a) : 0; }, targets };
 })();

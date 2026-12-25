@@ -142,8 +142,8 @@ module.exports = function createStories(S, B, Play) {
         if (a === 'skip') { mark('skip'); return { lines: [] }; }
         if (a === 'read') { say(room, title, fill(d, st, b.read)); mark('read'); return { lines: run(room, d, st, b.do, { title, got }) }; }
         if (a === 'call') {
-            const c = b.call; if (!c) return 'ขั้นนี้ไม่มีการทอย'; const keys = near(room).filter(k => U(k).character.hp > 0); if (!keys.length) return 'ยังไม่มีผู้เล่นให้ทอย';
-            const up = shift(room, d), err = Play.handle(room, U(room.dm), { type: 'CALL', keys: c.who === 'one' ? [keys.includes(pick) ? pick : keys[rand(keys.length) - 1]] : keys, skill: c.skill, stat: c.save || c.stat, save: !!c.save, dc: Math.max(5, c.dc + up), mode: c.mode, hide: c.hide, reason: fill(d, st, c.reason || title), fail: c.fail && { ...c.fail, dmg: tune({ hp: 1, atk: 0, ac: 9, xp: 0, dmg: c.fail.dmg }, up * 3).dmg }, tag: `${d.id}|${key}` });
+            const c = b.call; if (!c) return 'ขั้นนี้ไม่มีการทอย'; const able = near(room).filter(k => U(k).character.hp > 0), on = S.online(room), awake = able.filter(k => on.has(k)), keys = awake.length ? awake : able; if (!keys.length) return 'ยังไม่มีผู้เล่นให้ทอย'; // คนที่ออฟไลน์อยู่ทอยไม่ได้ ไม่ต้องรอ
+            const up = shift(room, d), err = Play.handle(room, U(room.dm), { type: 'CALL', keys: c.who === 'one' ? [able.includes(pick) ? pick : keys[rand(keys.length) - 1]] : keys, skill: c.skill, stat: c.save || c.stat, save: !!c.save, dc: Math.max(5, c.dc + up), mode: c.mode, hide: c.hide, reason: fill(d, st, c.reason || title), fail: c.fail && { ...c.fail, dmg: tune({ hp: 1, atk: 0, ac: 9, xp: 0, dmg: c.fail.dmg }, up * 3).dmg }, tag: `${d.id}|${key}` });
             if (err) return err; st.rolls[key] = { who: {}, wait: true }; mark('call'); return { lines: [] };
         }
         if (a === 'ok' || a === 'no') { const r = b[a]; if (!r) return 'ขั้นนี้ไม่มีผลแบบนี้'; if (r.read) say(room, title, fill(d, st, r.read)); mark(a); return { lines: run(room, d, st, r.do, { title, got }) }; }
