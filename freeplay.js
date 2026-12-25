@@ -223,13 +223,19 @@ module.exports = function createFreeplay(S, B) {
         CARD_NO(room, u, p, isDM) { const w = wishes(room).find(x => x.id === p.id && (isDM || x.key === u.key)); if (!w) return; room.wishes = room.wishes.filter(x => x !== w); if (isDM) hush(sys(room, `✋ DM ยังไม่ให้ใช้ท่า "${w.card.n}"${p.reason ? ` · ${str(p.reason, 160)}` : ''}`, 'bad'), w.key); },
         CARD_GIVE(room, u, p) {
             const ch = char(room, p.key); if (!ch) return 'ไม่พบผู้เล่น'; const src = p.spell ? S.spellsOf(U(room.dm)).find(s => s.id === p.spell) : p.card; if (!src) return 'ไม่พบท่า'; if ((ch.cards || []).length >= 30) return 'การ์ดเต็มแล้ว';
-            const c = cleanSpell(src); c.lvl = Math.min(c.lvl || 1, ch.level || 1); (ch.cards = ch.cards || []).push({ id: uid('cd'), custom: true, ...c }); hush(sys(room, `🃏 ${ch.name} ได้ท่าใหม่ "${c.n}"`, 'good'), p.key);
+            const c = cleanSpell(src); c.lvl = Math.min(c.lvl || 1, levelFromXp(ch.xp || 0)); (ch.cards = ch.cards || []).push({ id: uid('cd'), custom: true, ...c }); hush(sys(room, `🃏 ${ch.name} ได้ท่าใหม่ "${c.n}"`, 'good'), p.key);
+        },
+        // DM ปิดท่าที่มีอยู่ หรือปลดล็อกให้ก่อนถึงเลเวล mode: off | early | on (กลับเป็นปกติ)
+        SKILL_SET(room, u, p) {
+            const ch = char(room, p.key); if (!ch) return 'ไม่พบผู้เล่น'; const s = Spells.allOf(ch, S.spellsOf(U(room.dm))).find(x => x.id === p.id); if (!s) return 'ไม่พบท่า';
+            for (const f of ['off', 'early']) { const l = (ch[f] || []).filter(x => x !== s.id); if (p.mode === f) l.push(s.id); if (l.length) ch[f] = l; else delete ch[f]; }
+            hush(sys(room, p.mode === 'off' ? `🚫 DM ปิดท่า "${s.n}" ของ ${ch.name}` : p.mode === 'early' ? `🔓 DM ปลดล็อกท่า "${s.n}" ให้ ${ch.name}` : `🃏 ท่า "${s.n}" ของ ${ch.name} กลับมาเป็นปกติ`, p.mode === 'off' ? 'bad' : 'good'), p.key);
         },
         CARD_EDIT(room, u, p) { const ch = char(room, p.key), c = ch?.cards?.find(x => x.id === p.id); if (!c) return 'ไม่พบการ์ด'; Object.assign(c, cleanSpell({ ...c, ...(p.card || {}) })); },
         CARD_DROP(room, u, p, isDM) { const k = isDM ? p.key : u.key, ch = char(room, k); if (!ch?.cards?.some(x => x.id === p.id)) return 'ไม่พบการ์ด'; ch.cards = ch.cards.filter(x => x.id !== p.id); },
         TINT(room, u, p, isDM) { const k = isDM && p.key ? p.key : u.key, i = int(p.i, 0, 7, 0); if (!char(room, k)) return 'ไม่พบผู้เล่น'; if (Object.entries(tints(room)).some(([x, v]) => x !== k && v === i)) return 'มีคนใช้สีนี้แล้ว'; room.tint[k] = i; },
     };
-    const DM_ONLY = new Set(['HAND', 'SPOT', 'RULE', 'OUTCOME', 'TELL', 'CALL', 'CALL_END', 'DM_DO', 'CARD_OK', 'CARD_GIVE', 'CARD_EDIT']);
+    const DM_ONLY = new Set(['HAND', 'SPOT', 'RULE', 'OUTCOME', 'TELL', 'CALL', 'CALL_END', 'DM_DO', 'CARD_OK', 'CARD_GIVE', 'CARD_EDIT', 'SKILL_SET']);
 
     // สีประจำตัวผู้เล่น เหมือนเลือกตัวหมากในบอร์ดเกม
     function tints(room) {

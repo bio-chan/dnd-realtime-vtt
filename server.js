@@ -274,7 +274,7 @@ function charView(c, full) {
         xp: c.xp || 0, level: lvl, nextXp: XP_TABLE[lvl] ?? null, prof: 2 + Math.floor((lvl - 1) / 4),
         statuses: c.statuses, timers: c.timers, deathSaves: c.deathSaves,
         weapon: find('weapon'), armor: find('armor'), shield: find('shield'),
-        armed: c.armed || [], book: c.book || [], path: c.path || null, alt: c.alt || null, echo: Object.keys(c.echo || {}), effs: Object.fromEntries(Object.entries(c.eff || {}).filter(([s]) => c.statuses.includes(s)).map(([s, m]) => [s, Rules.modText(m)])), feats: c.feats || [], insp: !!c.insp, thp: c.thp || 0, conc: c.conc?.n || null, hd: c.hd ?? lvl, skillsOn: Rules.skillsOf(c), attacks: Rules.attacks(c, lvl), resist: Battle.guardOf({ type: 'player', obj: c, statuses: c.statuses }).res,
+        armed: c.armed || [], book: c.book || [], off: c.off || [], early: c.early || [], path: c.path || null, alt: c.alt || null, echo: Object.keys(c.echo || {}), effs: Object.fromEntries(Object.entries(c.eff || {}).filter(([s]) => c.statuses.includes(s)).map(([s, m]) => [s, Rules.modText(m)])), feats: c.feats || [], insp: !!c.insp, thp: c.thp || 0, conc: c.conc?.n || null, hd: c.hd ?? lvl, skillsOn: Rules.skillsOf(c), attacks: Rules.attacks(c, lvl), resist: Battle.guardOf({ type: 'player', obj: c, statuses: c.statuses }).res,
     };
     v.pick = c.pick || 0; v.cards = c.cards || []; v.gold = c.gold; v.inventory = c.inventory; v.equipped = c.equipped;
     return v;
@@ -370,7 +370,7 @@ function roomView(room, me) {
         dm: { key: room.dm, name: dmU?.username || room.dm, online: online.has(room.dm) || !!room.host }, ai: AiDm.view(room, me),
         party, monsters,
         combat: { ...fight, let: undefined, warn: fight.warn?.key === me ? fight.warn : undefined, oa: fight.oa ? { id: fight.oa.id, by: fight.oa.by, foe: fight.oa.foe, a: Battle.publicName(room, fight.oa.by), b: Battle.publicName(room, fight.oa.foe), mine: fight.oa.who === me, ms: Math.max(0, fight.oa.until - Date.now()) } : undefined, order, won: !!fight.active && fight.order.some(o => o.type === 'monster') && fight.order.every(o => o.type !== 'monster' || (room.monsters.find(m => m.id === o.id)?.down ?? true)) }, split: apart, fights: fightList(room, here, isDM), fightAt: fight.active ? null : fightList(room, here, isDM)[0] || null,
-        action: room.action ? actionView(room, me, isDM) : null, map: Battle.view(room, me, isDM), ...Play.view(room, me, isDM), ...Talk.view(room, me, isDM), spells: spellsOf(dmU),
+        action: room.action ? actionView(room, me, isDM) : null, map: Battle.view(room, me, isDM), ...Play.view(room, me, isDM), ...Talk.view(room, me, isDM), ...Quests.view(room, me, isDM), spells: spellsOf(dmU),
         autoRules: room.autoRules, casual: !!room.casual, lan: isDM ? lanUrl() : undefined, autoMon: !!room.autoMon, lockMove: !!room.lockMove, roam: !!room.roam, askAny: !!room.askAny, trek: Battle.trek(room), askUse: room.askUse !== false, rules: room.rules || {},
         event: room.event, shopOpen: room.shopOpen, lockTurns: room.lockTurns,
         shop: (isDM || room.shopOpen) ? (dmU?.shop || []) : [], sellRate: dmU?.sellRate ?? 0.5,
@@ -549,6 +549,12 @@ function gainXp(room, k, n) {
     ch.maxHp += hp; ch.hp = ch.hp > 0 ? ch.hp + hp : 0; ch.maxSp += sp; ch.sp += sp; ch.pick = (ch.pick || 0) + pick; const fresh = Spells.known(ch, spellsOf(U(room.dm))).filter(s => s.lvl > from && s.lvl <= to).map(s => s.n);
     addLog(room, { kind: 'loot', text: `🌟 ${ch.name} เลเวลอัป! เป็นเลเวล ${to}`, lines: [`HP +${hp} SP +${sp}`, Rules.attacks(ch, to) > Rules.attacks(ch, from) && `โจมตีได้ ${Rules.attacks(ch, to)} ครั้งต่อเทิร์น`, fresh.length && `ท่าใหม่: ${fresh.join(', ')}`, pick && 'เลือกพรสวรรค์หรือค่าพลังได้แล้ว'].filter(Boolean) }); Battle.levelUp(room, k);
 }
+// DM ตั้งเลเวลให้ตรง ๆ ขึ้นหรือลงก็ได้ ลงแล้วคืน HP กับ SP ที่เคยได้มาด้วย
+function setLevel(room, k, to) {
+    const ch = U(k).character, now = levelFromXp(ch.xp || 0); ch.lvl ??= now; if (to > now) return gainXp(room, k, XP_TABLE[to - 1] - (ch.xp || 0)); if (to === now) return; ch.xp = XP_TABLE[to - 1];
+    while (ch.lvl > to) { const g = Rules.gainAt(ch); ch.pick = Math.max(0, (ch.pick || 0) - Rules.picksAt(ch.lvl)); ch.lvl--; ch.maxHp = Math.max(1, ch.maxHp - g.hp); ch.maxSp = Math.max(0, ch.maxSp - g.sp); if (ch.hd) ch.hd--; }
+    ch.hp = Math.min(ch.hp, ch.maxHp); ch.sp = Math.min(ch.sp, ch.maxSp); sys(room, `⬇️ DM ปรับ ${ch.name} เป็นเลเวล ${to}`);
+}
 // พัก: จริงจังใช้ลูกเต๋าชีวิตฟื้น HP ตอนพักสั้น สบาย ๆ ฟื้น 30% เหมือนเดิม
 function rest(room, long) {
     const near = Battle.split(room) ? Battle.crew(room, Battle.scene(room)) : [], lines = []; for (const k of near.length ? near : room.members) {      // แยกกันอยู่: พักเฉพาะคนที่แมพนี้
@@ -575,6 +581,7 @@ const Battle = require('./battle.js')({ beastsOf, spellsOf, db, U, uid, int, str
 const Play = require('./freeplay.js')({ addToInv, removeFromInv, spellsOf, db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, addLog, sys, emitRoll, tellAll, displayName, onCall: (room, c) => Stories.onCall(room, c) }, Battle);
 const Stories = require('./stories.js')({ beastsOf, U, uid, int, str, rand, validExpr, rollExpr, levelFromXp, cleanItem, addToInv, addLog, sys, displayName, spawnMonster, startFight, gainXp, rest, defaultShop, defaultBestiary, stockShop, addToCombat, removeFromCombat, XP_TABLE, retell: (room, text) => AiDm.retell(room, text), online: (room) => new Set(socketsIn(room.code).filter(s => !s.data.watch).map(s => s.data.user)) }, Battle, Play);
 const AiDm = require('./ai-dm.js')({ db, U, Stories, Play, Battle, socketsIn, sys, addLog, displayName, broadcast, save, str, int, rand, setPlayerHp, levelFromXp, advanceTurn, startFight, endWon, rest, spellsOf });
+const Quests = require('./quests.js')({ U, uid, int, str, sys, displayName, gainXp }, Battle);
 const Talk = require('./talk.js')({ U, uid, int, str, rand, levelFromXp, addLog, sys, emitRoll, displayName, removeFromInv, gainXp, socketsIn, broadcast, save, Battle, Stories, Ai: AiDm });
 // ปิดการต่อสู้ ถ้าชนะในฉากของเรื่อง จดไว้ให้เหตุการณ์หลังชนะเปิดต่อ
 function endWon(room) {
@@ -937,6 +944,7 @@ io.on('connection', (socket) => {
         if (Play.has(t)) { const err = Play.handle(room, u, p); if (typeof err === 'string') return fail(cb, err); broadcast(room); return ok(cb, err && typeof err === 'object' ? err : {}); }
 
         if (Talk.has(t)) { const r = Talk.handle(room, u, p); if (typeof r === 'string') return fail(cb, r); save(); broadcast(room); return ok(cb); }
+        if (Quests.has(t)) { if (!need(isDM, 'คำสั่งนี้สำหรับ DM เท่านั้น')) return; const r = Quests.handle(room, p); if (typeof r === 'string') return fail(cb, r); broadcast(room); return ok(cb, r || {}); }
         if (AiDm.has(t)) { const r = AiDm.handle(room, u, p); if (typeof r === 'string') return fail(cb, r); broadcast(room); return ok(cb); }
         if (Stories.has(t)) { if (!need(isDM, 'คำสั่งนี้สำหรับ DM เท่านั้น')) return; const r = Stories.handle(room, p); if (typeof r === 'string') return fail(cb, r); broadcast(room); return ok(cb, r || {}); }
 
@@ -966,6 +974,10 @@ io.on('connection', (socket) => {
                 const k = p.key; const tu = member(k);
                 if (!need(tu, 'ไม่พบผู้เล่น')) return;
                 const ch = tu.character;
+                if (p.hp !== undefined) { const was = ch.hp, d = (p.hp === 'full' ? ch.maxHp : int(p.hp, 0, 9999, was)) - was; setPlayerHp(room, k, was + d); if (ch.hp !== was) { hpFx(room, 'p:' + k, ch.hp - was); sys(room, `${ch.hp < was ? '🩸' : '💚'} DM ปรับ HP ของ ${ch.name} เป็น ${ch.hp}/${ch.maxHp}`, ch.hp < was ? 'bad' : 'good'); } }
+                if (p.sp !== undefined) ch.sp = p.sp === 'full' ? ch.maxSp : int(p.sp, 0, ch.maxSp, ch.sp);
+                if (p.thp !== undefined) ch.thp = int(p.thp, 0, 999, 0);
+                if (p.level !== undefined) setLevel(room, k, int(p.level, 1, XP_TABLE.length, levelFromXp(ch.xp || 0)));
                 if (p.hpDelta !== undefined) {
                     const d = int(p.hpDelta, -9999, 9999, 0);
                     setPlayerHp(room, k, ch.hp + d);
@@ -973,7 +985,8 @@ io.on('connection', (socket) => {
                     if (d) sys(room, `${d < 0 ? '🩸' : '💚'} ${ch.name} ${d < 0 ? 'ได้รับดาเมจ ' + (-d) : 'ฟื้นฟู ' + d} HP (${ch.hp}/${ch.maxHp})`, d < 0 ? 'bad' : 'good');
                 }
                 if (p.spDelta !== undefined) ch.sp = Math.max(0, Math.min(ch.maxSp, ch.sp + int(p.spDelta, -9999, 9999, 0)));
-                if (p.addStatus) { const s = str(p.addStatus, 40); if (s) Battle.addStatus(Battle.ent(room, 'p:' + k), s); }
+                if (p.addStatus) { const s = str(p.addStatus, 40); if (s && ch.statuses.length >= 30) return fail(cb, 'สถานะเต็มแล้ว ลบอันเก่าก่อน'); if (s) Battle.addStatus(Battle.ent(room, 'p:' + k), s, int(p.rounds, 0, 100, 0)); }
+                if (p.clearStatus) { ch.statuses = ch.hp > 0 ? [] : ch.statuses.filter(s => s === 'หมดสติ'); for (const f of ['esc', 'timers', 'eff']) delete ch[f]; }
                 if (p.removeStatus) { ch.statuses = ch.statuses.filter(s => s !== p.removeStatus); if (ch.esc) delete ch.esc[p.removeStatus]; if (ch.timers) delete ch.timers[p.removeStatus]; }
                 if (p.insp !== undefined) { ch.insp = !!p.insp; if (ch.insp) sys(room, `✨ DM ให้แรงบันดาลใจ ${ch.name} ใช้ทอยแบบได้เปรียบได้หนึ่งครั้ง`, 'gold'); }
                 if (p.resetDeath) ch.deathSaves = { s: 0, f: 0 };
@@ -1014,9 +1027,12 @@ io.on('connection', (socket) => {
                 const n = int(p.count, 1, 12, 1);
                 let tpl = p.beastId ? beastsOf(dmU).find(b => b.id === p.beastId) : p.custom;
                 if (!need(tpl, 'ไม่พบข้อมูลมอนสเตอร์')) return;
-                const near = p.x !== undefined ? { x: Math.round(+p.x || 0), y: Math.round(+p.y || 0) } : null;
+                const pal = p.owner && member(p.owner) ? U(p.owner).character : null; if (p.owner && !need(pal, 'ไม่พบผู้เล่น')) return;
+                const home = pal && p.x === undefined && Battle.spot(room, Battle.ent(room, 'p:' + p.owner));
+                const near = home ? { x: Math.floor(home.x) + 1, y: Math.floor(home.y) } : p.x !== undefined ? { x: Math.round(+p.x || 0), y: Math.round(+p.y || 0) } : null;
                 const where = p.scene ? room.scenes.find(s => s.id === p.scene) : null, quiet = !Battle.occupied(room, where || Battle.scene(room));
-                const made = []; for (let i = 0; i < n; i++) made.push(spawnMonster(room, tpl, near, where)); if (near && n === 1 && room.casual) Battle.putAt(room, where || Battle.scene(room), 'm:' + made[0].id, p.x, p.y, true); if (p.hidden) for (const m of made) { const tk = (where || Battle.scene(room)).tokens['m:' + m.id]; if (tk) tk.hidden = true; } if (quiet) break;
+                const made = []; for (let i = 0; i < n; i++) made.push(spawnMonster(room, pal ? { ...tpl, ally: true } : tpl, near, where)); if (pal) for (const m of made) Object.assign(m, { ally: true, owner: 'p:' + p.owner, keep: true, revealHp: true }); if (near && n === 1 && room.casual) Battle.putAt(room, where || Battle.scene(room), 'm:' + made[0].id, p.x, p.y, true); if (p.hidden) for (const m of made) { const tk = (where || Battle.scene(room)).tokens['m:' + m.id]; if (tk) tk.hidden = true; } if (quiet) break;
+                if (pal) { sys(room, `${gl(made[0].icon)}${made[0].baseName}${n > 1 ? ' x' + n : ''} มาอยู่ข้าง ${pal.name}`, 'good'); break; }
                 const l = sys(room, `${gl(made[0].icon)}DM ซัมมอน ${made[0].baseName}${n > 1 ? ' x' + n : ''} ลงสนาม!`, 'bad');
                 if (!made.some(m => Battle.seenByParty(room, 'm:' + m.id))) l.secret = true;
                 break;
@@ -1177,6 +1193,7 @@ io.on('connection', (socket) => {
                 break;
             }
             case 'EQUIP': {
+                const myCh = isDM ? member(p.key)?.character : u.character; if (!need(myCh, 'ไม่พบผู้เล่น')) return;      // DM ใส่หรือถอดให้ใครก็ได้
                 const it = myCh.inventory.find(i => i.uid === p.uid); if (!need(it, 'ไม่พบไอเทม')) return;
                 if (it.type === 'trinket') { const w = myCh.equipped.worn = myCh.equipped.worn || []; if (w.includes(it.uid)) myCh.equipped.worn = w.filter(x => x !== it.uid); else if (w.length >= 3) return fail(cb, 'ผูกพันกับของวิเศษได้ทีละ 3 ชิ้น ถอดชิ้นอื่นก่อน'); else w.push(it.uid); break; }
                 if (!need(['weapon', 'armor', 'shield'].includes(it.type), 'ไอเทมนี้สวมใส่ไม่ได้')) return;

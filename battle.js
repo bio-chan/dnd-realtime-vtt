@@ -341,7 +341,7 @@ module.exports = function createBattle(S) {
     function expire(room, id) {
         const r = room.combat.round, sc = scene(room), over = (o, by) => { if (o.until == null) o.until = r + (o.rounds || 10); return r > o.until || (by === id && r >= o.until); };
         for (const z of [...zonesOf(sc)]) if (over(z, z.by)) endZone(room, sc, z);
-        for (const m of room.monsters.filter(m => m.owner && sc.tokens['m:' + m.id])) if (m.down || homeOf(room, m.owner) !== sc || over(m, m.owner)) unsummon(room, m.id, m.down);
+        for (const m of room.monsters.filter(m => m.owner && sc.tokens['m:' + m.id])) if (m.down || (!m.keep && (homeOf(room, m.owner) !== sc || over(m, m.owner)))) unsummon(room, m.id, m.down);
         const o = ent(room, id)?.obj; for (const [k, q] of Object.entries(o?.echo || {})) { if (q.until == null) q.until = r + (q.rounds || 10); if (r > q.until) { delete o.echo[k]; if (o.conc?.id === k && !o.conc.zone && !o.conc.pets) delete o.conc; } }
     }
 
@@ -366,7 +366,7 @@ module.exports = function createBattle(S) {
     }
     function combatEnd(room) { room.trek = {};
         const sc = scene(room), here = crew(room, sc), foes = room.monsters.filter(m => { const h = homeOf(room, 'm:' + m.id); return !h || h === sc; });      // เฉพาะคนที่อยู่ศึกนี้ ศึกที่แมพอื่นเดินต่อ
-        for (const z of [...(sc?.zones || [])]) endZone(room, sc, z, true); for (const m of room.monsters.filter(m => m.owner && homeOf(room, 'm:' + m.id) === sc)) unsummon(room, m.id, true);
+        for (const z of [...(sc?.zones || [])]) endZone(room, sc, z, true); for (const m of room.monsters.filter(m => m.owner && (!m.keep || m.down) && homeOf(room, 'm:' + m.id) === sc)) unsummon(room, m.id, true);
         for (const k of here) { const ch = U(k)?.character; if (ch) { delete ch.conc; delete ch.esc; delete ch.echo; ch.statuses = ch.statuses.filter(s => !/Hidden/.test(s)); } }
         for (const id of [...here.map(k => 'p:' + k), ...foes.map(m => 'm:' + m.id)]) { const e = ent(room, id); for (const s of Object.keys(e?.obj.timers || {})) e.obj.statuses = e.obj.statuses.filter(x => x !== s); if (e) { delete e.obj.timers; const keep = Object.entries(e.obj.eff || {}).filter(([s]) => Rules.WOUNDS.some(w => w[0] === s) && e.obj.statuses.includes(s)); if (keep.length) e.obj.eff = Object.fromEntries(keep); else delete e.obj.eff; if (e.type === 'monster') e.obj.statuses = e.obj.statuses.filter(s => !/Minion/.test(s)); } }
     }

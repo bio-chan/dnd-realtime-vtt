@@ -111,5 +111,5 @@ const Kit = (() => {
     async search() { const r = await act('SEARCH'); if (r) { const l = r.found || []; toast(l.length ? `เจอ ${l.join(', ')}` : 'ไม่เจออะไรแถวนี้', l.length ? 'good' : ''); } },
   });
   const has = (e) => !!(e.say || e.gift || e.eff || e.foes);
-  return { givePanel, outPanel, spotPanel, spotList, evText, giftText, has };
+  return { givePanel, outPanel, spotPanel, spotList, evText, giftText, has, pk, frame, itemPick, giftOf, fromGift, blank };
 })();

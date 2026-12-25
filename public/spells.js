@@ -153,7 +153,12 @@
     tortle: ['หดเข้ากระดอง', 'Shell Defense', 'round-shield', 0, 'buff', 0, 'nature', { status: 'โล่เวท (Shielded)', rounds: 1 }, 'หดตัวเข้ากระดอง AC +2 หนึ่งเทิร์น'],
   }).map(([k, [n, en, icon, cost, kind, range, fx, o, desc]]) => [k, [{ ...s('race' + k, n, en, icon === 'raven' ? 'conversation' : icon, '', 1, cost, kind, range, fx, o, desc), race: true }]]));
   // คาถาที่ตัวละครใช้ได้: ตรงอาชีพ หรือมีชื่อคาถาอยู่ในช่อง "สกิล" ของตัวละคร, อาชีพกำหนดเองใช้ได้ทุกอัน
+  // DM ปิดท่าไหนไว้ (off) จะใช้ไม่ได้ ปลดล็อกก่อนเลเวลให้ (early) ใช้ได้ทันที
   function known(ch, list) {
+    const off = ch?.off || [], early = ch?.early || [], l = allOf(ch, list);
+    return off.length || early.length ? l.filter(x => !off.includes(x.id)).map(x => early.includes(x.id) && x.lvl > 1 ? { ...x, lvl: 1 } : x) : l;
+  }
+  function allOf(ch, list) {
     const text = String(ch?.skills || '').toLowerCase(); const cls = ch?.classKey || 'custom', book = ch?.book || [];
     return (ch?.cards || []).concat(RACE[ch?.raceKey] || [], JOBS?.cardsOf(ch) || [], PATHS?.cardsOf(ch) || [], (list || []).filter(x => book.includes(x.id) || (!x.book && (cls === 'custom' || x.classes.includes('*') || x.classes.includes(cls)
       || (x.n && text.includes(x.n.toLowerCase())) || (x.en && text.includes(x.en.toLowerCase()))))));
@@ -176,5 +181,5 @@
     if (/หอก|ง้าว|ทวน|spear|halberd|lance/i.test(n)) return 10; return 5;
   }
   const weaponFx = (it) => { const n = String(it?.name || ''); return /ปืน|gun/i.test(n) ? 'bullet' : /กรด|acid/i.test(n) ? 'poison' : /ระเบิด|ขวด|bomb/i.test(n) ? 'fire' : weaponRange(it) > 10 ? 'arrow' : 'slash'; };
-  return { KINDS, SHAPES, FX, DEFAULTS, BOOK, RACE, known, bookSize, cantLearn, inClass, ALT_AT, weaponRange, weaponFx };
+  return { KINDS, SHAPES, FX, DEFAULTS, BOOK, RACE, known, allOf, bookSize, cantLearn, inClass, ALT_AT, weaponRange, weaponFx };
 });

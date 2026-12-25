@@ -70,7 +70,7 @@ function drawBar(force) {
   // มือถือ: ปุ่มมีชื่อบอกว่าเปิดอะไร
   const rl = $('#btn-rail'), mob = tiny(); rl.className = mob ? 'btn' : 'btn-ic'; rl.innerHTML = mob ? UI.rail ? `${ui('x')}<span>ปิด</span>` : dm ? `${ui('book-open')}<span>เรื่อง</span>` : `${ui('backpack')}<span>กระเป๋า</span>` : ui(UI.rail ? 'chevron-right' : 'chevron-left'); if (mob && !dm) { delete rl.dataset.set; rl.dataset.do = 'mybag'; } else { delete rl.dataset.do; rl.dataset.set = `rail=${!UI.rail}`; } rl.classList.toggle('hidden', UI.mode !== 'play' || w === '*');
   $('#btn-menu').classList.toggle('hidden', !!w); $('#btn-menu').setAttribute('aria-expanded', !!UI.menu); const m = $('#menu'); m.classList.toggle('hidden', !UI.menu);
-  if (UI.menu) paint(m, `<div class="menu-code"><small>รหัสห้องนี้</small><button data-do="copycode"><b class="code">${h(ROOM.code)}</b>${ui('copy')}</button></div><button data-do="invite">${ui('send')}ชวนเพื่อน</button>${dm || w || !myChar() ? '' : `<button data-do="look:p:${h(myKey())}">${ui('image-up')}ตัวละครของเรา</button><button data-do="talklist">${ui('message-circle')}คุยกับใคร</button><button data-do="notes">${ui('book-open')}สมุดจด</button>`}${ME?.guest ? `<button data-do="claim">${ui('key')}ตั้งรหัสผ่านไว้เล่นเครื่องอื่น</button>` : ''}
+  if (UI.menu) paint(m, `<div class="menu-code"><small>รหัสห้องนี้</small><button data-do="copycode"><b class="code">${h(ROOM.code)}</b>${ui('copy')}</button></div><button data-do="invite">${ui('send')}ชวนเพื่อน</button>${dm || w || !myChar() ? '' : `<button data-do="look:p:${h(myKey())}">${ui('image-up')}ตัวละครของเรา</button><button data-do="talklist">${ui('message-circle')}คุยกับใคร</button><button data-do="notes">${ui('book-open')}สมุดจด</button>${(ROOM.quests || []).length ? `<button data-do="myquests">${ui('flag')}เควสของเรา</button>` : ''}`}${ME?.guest ? `<button data-do="claim">${ui('key')}ตั้งรหัสผ่านไว้เล่นเครื่องอื่น</button>` : ''}
     <button data-do="pref:sound">${ui(prefs.sound ? 'volume-2' : 'volume-x')}${prefs.sound ? 'ปิดเสียง' : 'เปิดเสียง'}</button><button data-do="pref:anim">${ui('dices')}${prefs.anim ? 'ปิดภาพลูกเต๋ากลิ้ง' : 'เปิดภาพลูกเต๋ากลิ้ง'}</button><button data-do="pref:fx">${ui('wand-sparkles')}${calmNow() ? 'เปิดเอฟเฟกต์เต็ม' : 'ลดเอฟเฟกต์และภาพไหว'}</button>${isDM() || !myChar() ? '' : `<button data-do="pref:duel">${ui('swords')}${prefs.duel ? 'สู้บนแมพอย่างเดียว' : 'เปิดจอสู้แบบประจันหน้า'}</button>`}<button data-do="pref:dim">${ui(prefs.dim ? 'sun' : 'moon')}${prefs.dim ? 'เปิดไฟห้อง' : 'หรี่ไฟห้อง'}</button>
     ${w || (!dm && !tiny()) ? '' : `<button data-do="tray">${ui('dices')}ถาดลูกเต๋า</button>`}<button data-do="keys">${ui('circle-question-mark')}ปุ่มลัด</button>${dm ? `<button data-do="roomset">${ui('pencil')}กติกาและชื่อห้อง</button>` : ''}${AI().on && AI().boss ? `<button data-do="aiset">${ui('book-open')}เปลี่ยนเรื่องที่เล่า</button>` : ''}${dm || AI().host === myKey() ? `<button data-do="closeroom">${ui('trash')}ปิดห้องถาวร</button>` : ''}<button data-do="leave">${ui('log-out')}ออกจากห้อง</button>`, force);
 }
@@ -198,12 +198,12 @@ Object.assign(DO, {
 });
 
 // ------------------------------------------------------------------ แผงข้าง
-const railTabs = () => isDM() ? [['tale', 'เนื้อเรื่อง'], ['table', 'ตัวละคร'], ['scene', 'ฉาก'], ['log', 'บันทึก']] : [['log', 'บันทึก'], ['me', 'ตัวฉัน'], ['bag', 'กระเป๋า'], ['cards', 'การ์ด']].concat(ROOM.tale ? [['clue', `เบาะแส${ROOM.tale.clues.length ? ` ${ROOM.tale.clues.length}` : ''}`]] : []);
+const railTabs = () => isDM() ? [['tale', 'เนื้อเรื่อง'], ['table', 'ตัวละคร'], ['scene', 'ฉาก'], ['log', 'บันทึก']] : [['log', 'บันทึก'], ['me', 'ตัวฉัน'], ['bag', 'กระเป๋า'], ['cards', 'การ์ด']].concat((ROOM.quests || []).length ? [['quest', `เควส${Quest.open().length ? ` ${Quest.open().length}` : ''}`]] : [], ROOM.tale ? [['clue', `เบาะแส${ROOM.tale.clues.length ? ` ${ROOM.tale.clues.length}` : ''}`]] : []);
 function drawRail(force) {
   const list = railTabs(); if (!list.some(([k]) => k === UI.tab)) UI.tab = 'log';
   paint($('#rail-tabs'), list.map(([k, t]) => `<button class="tab ${UI.tab === k ? 'active' : ''}" role="tab" aria-selected="${UI.tab === k}" data-set="tab=${k}">${t}</button>`).join(''), force);
   const log = UI.tab === 'log'; if (log) $('#scr-room').dataset.tab = 'log'; $('#rail-log').classList.toggle('hidden', !log); $('#rail-body').classList.toggle('hidden', log); $('#form-chat').classList.toggle('hidden', !!ROOM.watch); if (log) { $('#rail-body')._h = null; return; }
-  $('#scr-room').dataset.tab = UI.tab; paint($('#rail-body'), ({ tale: taleTab, clue: clueTab, me: meTab, bag: bagTab, cards: cardsTab, table: tableTab, scene: sceneTab })[UI.tab](), force);
+  $('#scr-room').dataset.tab = UI.tab; paint($('#rail-body'), ({ tale: taleTab, clue: clueTab, quest: Quest.tab, me: meTab, bag: bagTab, cards: cardsTab, table: tableTab, scene: sceneTab })[UI.tab](), force);
 }
 function meTab() {
   const c = myChar(); if (!c) return ''; const used = Object.entries(ROOM.tint).filter(([k]) => k !== myKey()).map(([, v]) => v);
@@ -254,16 +254,9 @@ function tableTab() {
 const hpRow = (act1, id) => `<div class="row gap8"><input id="i-amt" type="number" min="1" data-bind="amt" value="${h(UI.amt)}" class="num" aria-label="จำนวน"><button class="btn btn-bad" data-do="hp:-1">โดนดาเมจ</button><button class="btn" data-do="hp:1">ฟื้น HP</button></div>`;
 const condRow = (list) => `<div class="row wrap gap4">${tags(list, true)}<select id="i-addcond" data-cond aria-label="ใส่สถานะ"><option value="">ใส่สถานะ</option>${condList().map(c => `<option value="${h(c)}">${h(condName(c))}</option>`).join('')}</select></div>`;
 function inspectHero(p) {
-  const c = p.char, ed = UI.edit === 'p:' + p.key;
+  const c = p.char;
   return `<div class="inspect">${hpRow()}${bar('sp', c.sp, c.maxSp)}${condRow(c.statuses)}
-    <div class="row wrap gap8"><button class="btn ${c.insp ? 'active' : ''}" data-act="PLAYER" data-p="${P({ key: p.key, insp: !c.insp })}" title="รางวัลสำหรับการเล่นบทบาทดี ๆ ใช้ทอยแบบได้เปรียบได้หนึ่งครั้ง">${ui('sparkles')}${c.insp ? 'มีแรงบันดาลใจแล้ว' : 'ให้แรงบันดาลใจ'}</button><button class="btn" data-do="hero:${h(p.key)}">ดูกระดานเต็ม</button><button class="btn" data-do="peekof:${h(p.key)}">ดูจอคนนี้</button>${p.here === false && p.at ? `<button class="btn" data-do="goview:${h(p.at)}">ไปดูแมพที่อยู่</button>` : ''}${ROOM.map.scenes.length > 1 ? `<button class="btn" data-do="sendone:${h(p.key)}">ส่งไปแมพอื่น</button>` : ''}<button class="btn" data-do="look:p:${h(p.key)}">เปลี่ยนรูป</button>${c.path ? `<button class="btn" data-act="PATH" data-ask="ให้ ${h(c.name)} เลือกสายอาชีพใหม่?" data-p="${P({ key: p.key })}">ให้เลือกสายใหม่</button>` : ''}<button class="btn ${ed ? 'active' : ''}" data-do="edit:p:${h(p.key)}">ให้ของและปรับค่า</button></div>
-    ${ed ? `<div class="stack">${field('เงินและประสบการณ์', `<div class="row gap8">${inp('give.n', { type: 'number', cls: 'num', label: 'จำนวน' })}<button class="btn" data-do="give:gold">ให้เงิน</button><button class="btn" data-do="give:xp">ให้ XP</button><button class="btn" data-do="give:sp">ให้ SP</button></div>`)}
-      ${field('ให้ของ', `<div class="row gap8">${pick1('give.item', [['', 'เลือกจากคลัง']].concat(ROOM.shop.map(i => [i.id, i.name])), { label: 'ของในคลัง' })}<button class="btn" data-do="give:item">ให้</button></div><div class="row gap8">${inp('give.name', { ph: 'หรือพิมพ์ชื่อของเอง', max: 60 })}<button class="btn" data-do="give:own">ให้</button></div>`)}
-      ${field('ให้การ์ดท่า', `<div class="row gap8">${pick1('give.card', [['', 'เลือกท่า']].concat(ROOM.spells.map(s => [s.id, s.n])), { label: 'ท่าในคลัง' })}<button class="btn" data-do="give:card">ให้</button></div>`)}
-      ${c.cards?.length ? `<div class="row wrap gap4">${c.cards.map(s => `<button class="tag" data-act="CARD_DROP" data-ask="เอาการ์ด ${h(s.n)} คืน?" data-p="${P({ key: p.key, id: s.id })}">${h(s.n)}${ui('x')}</button>`).join('')}</div>` : ''}
-      ${field('ของในกระเป๋า', `<div class="row wrap gap4">${(c.inventory || []).map(i => `<button class="tag" data-act="TAKE_ITEM" data-p="${P({ key: p.key, uid: i.uid, qty: 1 })}" title="เอาออก 1 ชิ้น">${h(i.name)}${i.qty > 1 ? ' ' + i.qty : ''}${ui('x')}</button>`).join('') || '<span class="hint">ว่าง</span>'}</div>`)}
-      ${field('ค่าพลัง', `<div class="stat-edit">${G.STATS.map(s => `<label>${s}<input type="number" min="1" max="30" value="${c.stats[s]}" data-hset="${s}" id="i-h-${s}"></label>`).join('')}<label>HP สูงสุด<input type="number" value="${c.maxHp}" data-hset="maxHp" id="i-h-maxHp"></label><label>SP สูงสุด<input type="number" value="${c.maxSp}" data-hset="maxSp" id="i-h-maxSp"></label></div>`)}
-      <div class="row wrap gap8">${c.hp <= 0 ? `<button class="btn" data-act="PLAYER" data-p="${P({ key: p.key, resetDeath: true })}">ล้างผลทอยรอดตาย</button>` : ''}<button class="btn btn-bad" data-act="KICK" data-ask="เชิญ ${h(c.name)} ออกจากห้อง?" data-p="${P({ key: p.key })}">เชิญออกจากห้อง</button>${p.guest ? `<button class="btn" data-do="backlink:${h(p.key)}">ลิงก์พากลับเข้าห้อง</button>` : ''}</div></div>` : ''}</div>`;
+    <div class="row wrap gap8"><button class="btn ${c.insp ? 'active' : ''}" data-act="PLAYER" data-p="${P({ key: p.key, insp: !c.insp })}" title="รางวัลสำหรับการเล่นบทบาทดี ๆ ใช้ทอยแบบได้เปรียบได้หนึ่งครั้ง">${ui('sparkles')}${c.insp ? 'มีแรงบันดาลใจแล้ว' : 'ให้แรงบันดาลใจ'}</button><button class="btn" data-do="hero:${h(p.key)}">ดูกระดานเต็ม</button><button class="btn" data-do="peekof:${h(p.key)}">ดูจอคนนี้</button>${p.here === false && p.at ? `<button class="btn" data-do="goview:${h(p.at)}">ไปดูแมพที่อยู่</button>` : ''}${ROOM.map.scenes.length > 1 ? `<button class="btn" data-do="sendone:${h(p.key)}">ส่งไปแมพอื่น</button>` : ''}<button class="btn" data-do="look:p:${h(p.key)}">เปลี่ยนรูป</button>${c.path ? `<button class="btn" data-act="PATH" data-ask="ให้ ${h(c.name)} เลือกสายอาชีพใหม่?" data-p="${P({ key: p.key })}">ให้เลือกสายใหม่</button>` : ''}<button class="btn btn-main" data-do="manage:${h(p.key)}">${ui('user')}จัดการทุกอย่าง</button></div></div>`;
 }
 function inspectFoe(m) {
   const t = ROOM.map.tokens['m:' + m.id], ed = UI.edit === 'm:' + m.id;
@@ -274,20 +267,16 @@ function inspectFoe(m) {
 }
 Object.assign(DO, {
   sel(id) { UI.sel = UI.sel === id ? null : id; UI.edit = null; if (UI.sel && ROOM.map.tokens[id]) BattleMap.center(id); BattleMap.pick(UI.sel && ROOM.map.tokens[id] ? id : null); draw(true); },
-  edit(id) { UI.edit = UI.edit === id ? null : id; UI.give = { n: 50 }; draw(true); },
+  edit(id) { UI.edit = UI.edit === id ? null : id; draw(true); },
   hp(d) { const id = UI.sel, n = Math.abs(+UI.amt || 0) * +d; if (id && n) act(...(id[0] === 'p' ? ['PLAYER', { key: id.slice(2), hpDelta: n }] : ['MONSTER', { id: id.slice(2), hpDelta: n }])); },
   peekof(k) { UI.peek = k; draw(); },
   put(id) { act('PLACE', { id: 'm:' + id, x: BattleMap.cam.x, y: BattleMap.cam.y }); },
-  give(k) {
-    const key = UI.sel?.slice(2), g = UI.give || {}, n = +g.n || 0; if (k === 'gold') act('GIVE_GOLD', { key, amount: n }); if (k === 'xp') act('GIVE_XP', { key, amount: n }); if (k === 'sp') act('PLAYER', { key, spDelta: n });
-    if (k === 'item' && g.item) act('GIVE_ITEM', { key, shopId: g.item, qty: 1 }, 'ให้ของแล้ว'); if (k === 'card' && g.card) act('CARD_GIVE', { key, spell: g.card }); if (k === 'own' && g.name?.trim()) { act('GIVE_ITEM', { key, item: { name: g.name.trim(), icon: 'swap-bag', type: 'misc' } }, 'ให้ของแล้ว'); g.name = ''; draw(true); }
-  },
   reward: (id) => rewardModal(id),
 });
 $('#rail-body').addEventListener('click', e => { const t = e.target.closest('[data-rm]'), id = UI.sel; if (t && id) act(...(id[0] === 'p' ? ['PLAYER', { key: id.slice(2), removeStatus: t.dataset.rm }] : ['MONSTER', { id: id.slice(2), removeStatus: t.dataset.rm }])); });
 $('#rail-body').addEventListener('change', e => {
   const t = e.target, id = UI.sel; if (!id) return; const k = id.slice(2), hero = id[0] === 'p';
-  if (t.matches('[data-cond]') && t.value) act(...(hero ? ['PLAYER', { key: k, addStatus: t.value }] : ['MONSTER', { id: k, addStatus: t.value }])); if (t.dataset.hset) act('PLAYER', { key: k, set: { [t.dataset.hset]: +t.value } }); if (t.dataset.mset) act('MONSTER', { id: k, set: { [t.dataset.mset]: t.type === 'number' ? +t.value : t.value }, ...(t.dataset.mset === 'ac' ? { ac: +t.value } : {}) });
+  if (t.matches('[data-cond]') && t.value) act(...(hero ? ['PLAYER', { key: k, addStatus: t.value }] : ['MONSTER', { id: k, addStatus: t.value }])); if (t.dataset.mset) act('MONSTER', { id: k, set: { [t.dataset.mset]: t.type === 'number' ? +t.value : t.value }, ...(t.dataset.mset === 'ac' ? { ac: +t.value } : {}) });
 });
 BattleMap.hooks.select = (id) => { if (isDM()) { UI.sel = id; UI.edit = null; if (id) UI.tab = 'table'; } draw(); };
 
