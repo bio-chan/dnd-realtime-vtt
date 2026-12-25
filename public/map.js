@@ -82,13 +82,15 @@ window.BattleMap = (() => {
     const id = ROOM.isDM ? (c && !casual() ? (c[0] === 'm' ? c : null) : selected || (c?.[0] === 'm' ? c : null)) : (!c || casual() || c === mine() ? mine() : null);
     return id && M.tokens[id] && !info(id)?.down ? id : null;
   }
-  function moveLeft(id) { if (casual() || !ROOM.combat.active || curId() !== id) return 60; const r = ROOM.combat.res || { moved: 0, dash: 0 }; return Math.max(0, M.tokens[id].speed * (1 + r.dash) - r.moved); }
+  // นอกการต่อสู้ในโหมดจริงจัง ผู้เล่นเดินได้ทีละช่วง
+  const trekOf = (id) => !casual() && !ROOM.combat.active && !ROOM.isDM && id === mine() ? ROOM.trek?.[id.slice(2)] : undefined;
+  function moveLeft(id) { const k = trekOf(id); if (k !== undefined) return k; if (casual() || !ROOM.combat.active || curId() !== id) return 60; const r = ROOM.combat.res || { moved: 0, dash: 0 }; return Math.max(0, M.tokens[id].speed * (1 + r.dash) - r.moved); }
   // พื้นที่คาถาที่ทำให้ตัวนี้เดินช้า
   function slowFor(id) { const w = id[0] === 'p' || info(id)?.ally ? 'p' : 'm'; let s = null; for (const z of M.zones || []) if (z.slow && !z.aid && z.by !== id && (!z.foes || z.side !== w)) for (const [x, y] of z.cells) (s = s || new Set()).add(y * M.w + x); return s; }
   function calcReach() {
     const id = canWalk() ? actor() : null; reachInfo = null; if (!id) return; const t = M.tokens[id], solid = new Set(), soft = new Set();
     for (const [o, k] of Object.entries(M.tokens)) if (o !== id && !info(o)?.down) for (const [x, y] of Grid.footprint(k)) (o[0] === id[0] ? soft : solid).add(y * M.w + x);
-    reachInfo = { id, r: Grid.reach(M, { x: t.x, y: t.y, size: t.size }, moveLeft(id), casual() ? {} : { solid, soft, fly: t.fly, slow: slowFor(id) }), tint: ROOM.combat.active && !casual(), free: casual() };
+    reachInfo = { id, r: Grid.reach(M, { x: t.x, y: t.y, size: t.size }, moveLeft(id), casual() ? {} : { solid, soft, fly: t.fly, slow: slowFor(id) }), tint: !casual() && (ROOM.combat.active || trekOf(id) !== undefined), free: casual() };
   }
 
   // ---------------------------------------------------------------- static terrain layer
@@ -513,7 +515,7 @@ window.BattleMap = (() => {
       const { id, r, tint } = reachInfo, t = M.tokens[id]; if (t && tint) { const s = new Set([...r.stops, t.y * M.w + t.x]); fillCells([...r.stops].map(k => [k % M.w, k / M.w | 0]), 'rgba(140,210,120,.17)'); outline(s, 'rgba(168,240,140,.62)'); }
       if (t && hv && !hv.id && r.stops.has(hv.y * M.w + hv.x)) {
         const p = Grid.pathTo(M, r, hv.x, hv.y), o = t.size / 2; let risk = false; const R = ROOM.combat;
-        if (tint && !R.res?.disengage) for (const [f, k] of Object.entries(M.tokens)) if (f[0] !== id[0] && !info(f)?.down && !R.reacted?.[f]) for (let i = 1; i < p.length; i++) if (Grid.dist({ x: p[i - 1][0], y: p[i - 1][1], size: t.size }, k) <= 1 && Grid.dist({ x: p[i][0], y: p[i][1], size: t.size }, k) > 1) risk = true;
+        if (tint && R.active && !R.res?.disengage) for (const [f, k] of Object.entries(M.tokens)) if (f[0] !== id[0] && !info(f)?.down && !R.reacted?.[f]) for (let i = 1; i < p.length; i++) if (Grid.dist({ x: p[i - 1][0], y: p[i - 1][1], size: t.size }, k) <= 1 && Grid.dist({ x: p[i][0], y: p[i][1], size: t.size }, k) > 1) risk = true;
         cx.strokeStyle = risk ? '#ff9a7a' : '#eaf7d6'; cx.lineWidth = .09; cx.lineCap = 'round'; cx.lineJoin = 'round'; cx.setLineDash([.02, .22]); cx.lineDashOffset = -T * .8; cx.beginPath(); p.forEach(([x, y], i) => cx[i ? 'lineTo' : 'moveTo'](x + o, y + o)); cx.stroke(); cx.setLineDash([]); cx.strokeStyle = risk ? '#ff9a7a' : '#eaf7d6'; cx.lineWidth = .06; cx.strokeRect(hv.x + .08, hv.y + .08, t.size - .16, t.size - .16); hv.note = `${r.cost.get(hv.y * M.w + hv.x) * 5} ฟุต${risk ? ' เดินออกแบบนี้จะโดนตีฉวยโอกาส' : ''}`; hv.bad = risk;
       }
     }
@@ -615,14 +617,14 @@ window.BattleMap = (() => {
     if (id) { const a = actor(); if (a && a !== id && ROOM.combat.active && curId() === a && a[0] !== id[0] && !info(id).down && !(info(id).ally && !ROOM.isDM)) return hooks.quickAttack?.(id); touch = null; selected = selected === id ? null : id; calcReach(); hooks.select(selected); return; }
     const th = thingAt(c); if (th && (th.u.prop || asking())) { touch = same(th.u, touch) ? null : th.u; selected = null; return hooks.touch?.(touch); } if (touch) { touch = null; hooks.touch?.(null); if (ROOM.isDM) return; }
     const dr = doorNear(c); if (dr) return useDoor(dr); const t = Grid.at(M, x, y); if ('+X/C'.includes(t)) return useTile(x, y); const a = canWalk() ? actor() : null; if (a && (casual() ? !Grid.opaque(M, x, y) : reachInfo?.r.stops.has(y * M.w + x))) return walkTo(x, y);
-    if (selected) { selected = null; calcReach(); hooks.select(null); } else if (a && ROOM.combat.active && Grid.walkable(M, x, y)) toast(`ไกลเกินไป เดินได้อีก ${moveLeft(a) * 5} ฟุต`, 'bad');
+    if (selected) { selected = null; calcReach(); hooks.select(null); } else if (a && (ROOM.combat.active || trekOf(a) !== undefined) && Grid.walkable(M, x, y)) toast(trekOf(a) === 0 ? 'เดินครบช่วงนี้แล้ว รอ DM ให้เดินต่อ' : `ไกลเกินไป เดินได้อีก ${moveLeft(a) * 5} ฟุต`, 'bad');
   }
   async function useDoor(e) {      // เดินไปฝั่งที่ใกล้กว่าให้เองแล้วค่อยเปิด
     const q = { x: e.x, y: e.y, side: e.side }; if (ROOM.isDM) return act('INTERACT', q); const t = M.tokens[mine()]; if (!t) return; const ends = [[e.x, e.y], e.side === 'r' ? [e.x + 1, e.y] : [e.x, e.y + 1]];
-    if (Math.min(...ends.map(([x, y]) => Grid.dist(t, { x, y }))) > 1) { const go = ends.map(([x, y]) => ({ x, y, c: reachInfo?.r.stops.has(y * M.w + x) ? reachInfo.r.cost.get(y * M.w + x) : 1e9 })).sort((a, b) => a.c - b.c)[0]; if (go.c > 1e8) return toast('เดินไปไม่ถึง', 'bad'); if (!await act('MOVE', { x: go.x, y: go.y })) return; } act('INTERACT', q);
+    if (Math.min(...ends.map(([x, y]) => Grid.dist(t, { x, y }))) > 1) { const go = ends.map(([x, y]) => ({ x, y, c: reachInfo?.r.stops.has(y * M.w + x) ? reachInfo.r.cost.get(y * M.w + x) : 1e9 })).sort((a, b) => a.c - b.c)[0]; if (go.c > 1e8) return toast('เดินไปไม่ถึง', 'bad'); if (!await act('MOVE', { x: go.x, y: go.y }) || ROOM.combat.warn) return; } act('INTERACT', q);
   }
   async function useTile(x, y) {      // เดินไปยืนข้าง ๆ ให้เองแล้วค่อยใช้
-    if (ROOM.isDM) return act('INTERACT', { x, y }); const t = M.tokens[mine()]; if (!t) return; if (Grid.dist(t, { x, y }) > 1) { let best = null; if (reachInfo) for (const [dx, dy] of Grid.DIRS) { const k = (y + dy) * M.w + x + dx; if (reachInfo.r.stops.has(k) && (!best || reachInfo.r.cost.get(k) < best.c)) best = { c: reachInfo.r.cost.get(k), x: x + dx, y: y + dy }; } if (!best) return toast('เดินไปไม่ถึง', 'bad'); if (!await act('MOVE', best)) return; } act('INTERACT', { x, y });
+    if (ROOM.isDM) return act('INTERACT', { x, y }); const t = M.tokens[mine()]; if (!t) return; if (Grid.dist(t, { x, y }) > 1) { let best = null; if (reachInfo) for (const [dx, dy] of Grid.DIRS) { const k = (y + dy) * M.w + x + dx; if (reachInfo.r.stops.has(k) && (!best || reachInfo.r.cost.get(k) < best.c)) best = { c: reachInfo.r.cost.get(k), x: x + dx, y: y + dy }; } if (!best) return toast('เดินไปไม่ถึง', 'bad'); if (!await act('MOVE', best) || ROOM.combat.warn) return; } act('INTERACT', { x, y });
   }
   async function aimAt(id, x, y) {
     const m = mode; if (m.k === 'attack') { if (!id || (id[0] === m.from[0])) return toast(`${TAP()}ศัตรูที่จะโจมตี`, 'bad'); if (await m.go(id)) setMode(null); return; }
@@ -635,7 +637,7 @@ window.BattleMap = (() => {
   });
   // กดรัวได้ ทุกก้าวเข้าคิวแล้วเดินต่อกันไป ถ้าชนอะไรก็หยุดทั้งคิว
   const steps = []; let walking = false;
-  async function walkKeys() { if (walking) return; walking = true; while (steps.length) { if (running || drag?.go) { await sleep(16); continue; } const v = steps.shift(), a = actor(), t = M?.tokens[a], k = casual() ? .5 : 1; if (!t || !await act('MOVE', { id: a, x: (casual() ? PX(t) : t.x) + v[0] * k, y: (casual() ? PY(t) : t.y) + v[1] * k })) steps.length = 0; } walking = false; }
+  async function walkKeys() { if (walking) return; walking = true; while (steps.length) { if (running || drag?.go) { await sleep(16); continue; } const v = steps.shift(), a = actor(), t = M?.tokens[a], k = casual() ? .5 : 1; if (!t || !await act('MOVE', { id: a, x: (casual() ? PX(t) : t.x) + v[0] * k, y: (casual() ? PY(t) : t.y) + v[1] * k }) || ROOM.combat.warn) steps.length = 0; } walking = false; }
   function setMode(m) { mode = m; if (m) picking = false; if (m?.spell) m.friendly = ['heal', 'buff'].includes(m.spell.kind) || !!m.spell.aid; hooks.mode(mode); }
 
   // ---------------------------------------------------------------- lifecycle

@@ -6,8 +6,8 @@
 const fs = require('fs'), path = require('path');
 const ROOT = path.join(__dirname, '..'), DIR = path.join(__dirname, 'lang'), F = n => path.join(DIR, n);
 const GROUPS = {
-  ui: ['index.html', 'app.js', 'room.js', 'duel.js', 'board.js', 'dmkit.js', 'tale.js', 'map.js', 'grid.js', 'guess.js', 'upload.js', 'ai.js', 'studio.js', 'picture.js', 'duel-fx.js', 'duel-art.js', 'dice3d.js', 'dice-math.js', 'icons.js', 'paths.js'].map(f => 'public/' + f),
-  server: ['freeplay.js', 'battle.js', 'server.js', 'house.js', 'history.js', 'images.js', 'stories.js', 'ai-dm.js'],
+  ui: ['index.html', 'app.js', 'room.js', 'duel.js', 'board.js', 'dmkit.js', 'tale.js', 'talk.js', 'map.js', 'grid.js', 'guess.js', 'upload.js', 'ai.js', 'studio.js', 'picture.js', 'duel-fx.js', 'duel-art.js', 'dice3d.js', 'dice-math.js', 'icons.js', 'paths.js'].map(f => 'public/' + f),
+  server: ['freeplay.js', 'battle.js', 'server.js', 'house.js', 'history.js', 'images.js', 'stories.js', 'ai-dm.js', 'talk.js'],
   data: ['data.js', 'rules.js', 'jobs.js', 'jobs-more.js', 'heroes.js', 'spells.js', 'spells-more.js', 'races-more.js'].map(f => 'public/' + f).concat(fs.readdirSync(path.join(ROOT, 'content')).filter(f => f.endsWith('.js')).map(f => 'content/' + f), fs.readdirSync(path.join(ROOT, 'content', 'stories')).map(f => 'content/stories/' + f)),
 };
 const TH = /[\u0E00-\u0E7F]/, CUT = '\u0001', ICON = /^\s*(ui|ic|glyph|avatar|face|mface|foeArt|heroBoard|card|svg|img)\(/;

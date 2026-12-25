@@ -427,3 +427,7 @@ html.calm .du-num.go{opacity:1!important;animation:none!important}
 @media (max-width: 900px) { .auth { grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; padding: 72px 16px 24px; } .auth > .lang-pick { right: 16px; top: 14px; } .auth-table p { font-size: 1rem; margin-top: 6px; } .auth-fan { margin-top: 14px; } .auth-fan img, .auth-fan img:nth-child(odd) { height: 110px; } .auth-box { padding: 0 18px 18px; } }
 @media (max-width: 600px) { .auth-fan { display: none; } }
 @media (min-width: 901px) { .lk { align-items: start; } .lk-pic { position: sticky; top: 0; height: min(58vh, 480px); } }
+/* ---- จังหวะตีฉวยโอกาส และข้อความตอนยังขอ DM ไม่ได้ */
+.spot.oa { flex-wrap: wrap; gap: 10px; outline: 2px solid var(--gold); outline-offset: -2px; } .spot.oa .spot-b { flex: 1 1 260px; } .spot.oa .btn { min-height: 48px; } .spot.oa.mine .btn { min-width: 116px; justify-content: center; }
+.oa-t { display: block; height: 6px; margin-top: 8px; border-radius: 3px; background: var(--paper-3); overflow: hidden; } .oa-t > i { display: block; height: 100%; background: var(--gold); transform-origin: left; animation: oa-t linear forwards; } @keyframes oa-t { to { transform: scaleX(0); } }
+.say-no { flex: 1 1 320px; padding: 8px 4px; } .ask-no { opacity: .9; }

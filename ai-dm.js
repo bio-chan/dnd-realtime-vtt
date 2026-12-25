@@ -52,6 +52,14 @@ const HOW_SCENE = `คุณกำลังแต่งเรื่องสด 
 - end: true เมื่อเรื่องจบสมบูรณ์ เรื่องหนึ่งยาวราว 10 ถึง 14 ฉาก มีปมตั้งแต่ฉากแรก หักมุมช่วงกลาง และคลี่คลายตอนท้าย
 - memo: จดหนึ่งประโยคว่าเกิดอะไรขึ้นและปมไหนยังค้าง ไว้เตือนตัวเองฉากหน้า`;
 
+const TALK = obj({ say: { type: 'string' }, mood: { type: 'integer', enum: [-1, 0, 1] }, fact: { type: ['string', 'null'] }, skill: { type: ['string', 'null'], enum: ['persuade', 'deceive', 'threaten', 'perform', 'insight', null] }, job: { type: 'boolean' } });
+const HOW_TALK = `ตอนนี้คุณพูดเป็นตัวละครตัวเดียวเท่านั้น ตอบคำพูดล่าสุดของผู้เล่น แล้วกรอก
+- say: คำพูดของตัวละครนี้ 1 ถึง 3 ประโยค ตามน้ำเสียงและความรู้สึก ตอบให้ตรงเรื่องที่ถูกถามก่อน คุยเรื่องทั่วไปได้อิสระ ไม่ใส่เครื่องหมายคำพูด ไม่ใส่ชื่อนำหน้า ถ้าเป็นสัตว์หรือพูดไม่ได้ให้บรรยายท่าทาง
+- เล่าได้เฉพาะเรื่องในรายการที่บอกได้ เรื่องที่ยังไม่ยอมบอกให้เลี่ยงตามนิสัยโดยไม่เผยเนื้อหา เรื่องที่ไม่รู้ให้บอกว่าไม่รู้ อย่าแต่งข้อเท็จจริงสำคัญ ของรางวัล หรือเบาะแสใหม่
+- mood: 1 เมื่อผู้เล่นทำให้พอใจ -1 เมื่อถูกดูถูกหรือขู่ ปกติ 0
+- fact: รหัสของเรื่องที่เพิ่งเล่าหรือที่ผู้เล่นพยายามถามแล้วยังไม่ยอมบอก ไม่มีให้ null
+- skill: ทักษะที่ควรทอยเมื่อผู้เล่นพยายามให้บอกเรื่องที่ยังไม่ยอมบอก ไม่มีให้ null
+- job: true เมื่อเพิ่งเอ่ยเรื่องที่อยากให้ช่วย`;
 // ข้อความจากผู้เล่นต้องอยู่ในป้ายเสมอ ตัด < > ทิ้งเพื่อไม่ให้ปิดป้ายเองแล้วแกล้งเป็นคำสั่ง
 const bare = (t) => String(t ?? '').replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim(), said = (t) => `<player>${bare(t)}</player>`;
 module.exports = (S) => {
@@ -281,9 +289,16 @@ module.exports = (S) => {
             if (p.lang) room.lang = p.lang === 'en' ? 'en' : 'th'; if (p.theme !== undefined) A.theme = str(p.theme, 200).trim(); if (p.again) { jobOf(room).cool = 0; A.err = null; } if (p.free) { if (!smart(room)) return 'แต่งเรื่องสดต้องมีกุญแจเอไอก่อน'; return take(room, 'free', [u.key]); } if (p.story) return take(room, 'story:' + p.story, [u.key]);
         },
     };
+    // พูดเป็น NPC หนึ่งตัว ใช้โดย talk.js
+    async function speak(room, o) {
+        const r = await ask(room, 'NPC กำลังคิดคำตอบ', TALK, HOW_TALK, [table(room), `คุณคือ: ${bare(o.name)}${o.role ? ` (${bare(o.role)})` : ''}${o.ally ? '' : ' ตอนนี้เป็นศัตรูกับปาร์ตี้'}`, o.voice && `น้ำเสียง: ${bare(o.voice)}`, o.wants && `สิ่งที่ต้องการ: ${bare(o.wants)}`, `ความรู้สึกต่อปาร์ตี้: ${o.feel}`,
+            `เรื่องที่บอกได้:\n${o.open.map(f => `- [${f.id}] ${bare(f.t)}`).join('\n') || '- ไม่มี'}`, `เรื่องที่ยังไม่ยอมบอก:\n${o.shut.map(f => `- [${f.id}] ${bare(f.q)}`).join('\n') || '- ไม่มี'}`, o.job && `เรื่องที่อยากให้ช่วย: ${bare(o.job)}`,
+            `บทสนทนาล่าสุด:\n${o.lines.map(l => l.me ? `คุณ: ${bare(l.t)}` : `${bare(l.n)}: ${said(l.t)}`).join('\n')}`, o.act ? `${bare(o.who)} เพิ่งทำท่าตามบรรทัดสุดท้าย ให้ตอบสนองต่อท่านั้น` : null].filter(Boolean).join('\n'));
+        return r && typeof r.say === 'string' && r.say.trim() ? { ...r, say: r.say.trim() } : null;
+    }
     function view(room, me) {
         const A = room.ai, mine = boss(room, me), base = { key: hasKey, host: room.host || null, boss: mine }; if (!A?.on) return { on: false, ...base }; const j = jobOf(room), u = uses(), a = A.ask, first = a && j.seen['vote' + a.id];
         return { on: true, ...base, brain: smart(room) ? 'ai' : 'script', full: hasKey && spent(room), think: j.think || null, err: A.err || null, free: !!A.free, story: !A.free && room.story && !room.story.over ? room.story.id : null, theme: A.theme || '', ask: a && { id: a.id, title: a.title, side: !!a.side, list: a.list, votes: a.votes, left: first ? Math.max(0, first + 25000 * PACE - Date.now()) : null }, ...(mine ? { used: u.rooms[room.code] || 0, max: Math.min(ROOM_MAX, DAY_MAX) } : {}) };
     }
-    return { has: (t) => Object.hasOwn(ACTS, t), handle: (room, u, p) => ACTS[p.type](room, u, p), view, kick, power, retell, hasKey, forget: (code) => { clearTimeout(jobs.get(code)?.timer); jobs.delete(code); } };
+    return { has: (t) => Object.hasOwn(ACTS, t), handle: (room, u, p) => ACTS[p.type](room, u, p), view, kick, power, retell, hasKey, speak, smart, forget: (code) => { clearTimeout(jobs.get(code)?.timer); jobs.delete(code); } };
 };

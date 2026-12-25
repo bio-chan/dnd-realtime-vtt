@@ -31,7 +31,9 @@ BattleMap.hooks.marks = () => {
   for (const a of ROOM.asks || []) if (a.stage !== 'done' && (isDM() ? byId('p:' + a.key)?.here !== false : a.key === myKey())) out.push({ id: a.target, x: a.at?.x, y: a.at?.y, color: col(a.key), from: 'p:' + a.key });
   if (UI.panel === 'do' && UI.doo) out.push({ id: UI.doo.target, x: UI.doo.x, y: UI.doo.y, color: '#f0b51e' }); return out;
 };
-const openTry = (o = {}) => { BattleMap.setMode(null); UI.try = { text: '', target: null, x: null, y: null, card: null, use: null, ...o }; BattleMap.touch = null; draw(true); setTimeout(() => $('#i-try-text')?.focus(), 30); };
+// ตอนสู้ขอ DM ได้เฉพาะตาตัวเอง ตาละครั้ง เหตุผลมาจากเซิร์ฟเวอร์
+const noAsk = () => !isDM() && ROOM.mayAsk || '', notYet = () => noAsk() ? 'ยังไม่ถึงตาคุณ' : 'ยังไม่ถึงตาคุณ อยากทำอะไรระหว่างรอ กด "ทำอะไรก็ได้"';
+const openTry = (o = {}) => { if (noAsk() && !o.brag && !o.edit) return toast(noAsk(), 'bad'); BattleMap.setMode(null); UI.try = { text: '', target: null, x: null, y: null, card: null, use: null, ...o }; BattleMap.touch = null; draw(true); setTimeout(() => $('#i-try-text')?.focus(), 30); };
 Object.assign(DO, {
   try() { openTry(); },
   tryon(id) { openTry({ target: id }); }, tryitem(n) { openTry({ text: typed(`ใช้${n} `) }); },
@@ -39,21 +41,21 @@ Object.assign(DO, {
   trypick() { BattleMap.setMode({ k: 'pick', go(id, x, y) { Object.assign(UI.try, { use: null }, id ? { target: id, x: null, y: null } : { target: null, x, y }); BattleMap.setMode(null); } }); },
   tryclear() { Object.assign(UI.try, { target: null, x: null, y: null, use: null }); draw(true); },
   async trysend() { const t = UI.try; if (!t) return; if (t.brag) { if (!t.text.trim()) return toast('พิมพ์สั้น ๆ ก่อน', 'bad'); if (await act('BRAG', { id: t.brag, text: t.text })) { document.activeElement?.blur(); UI.try = null; draw(true); } return; } if (await act('TRY', { text: t.text, use: t.use || undefined, target: t.target || undefined, x: t.target ? undefined : t.x ?? undefined, y: t.target ? undefined : t.y ?? undefined, card: t.card || undefined })) { document.activeElement?.blur(); UI.try = null; UI.seenAsk = null; BattleMap.pick(null); draw(true); } },
-  tryedit() { const a = myAsk(); openTry(a.use ? { text: a.text, use: a.use, useName: a.use.n } : { text: a.text, target: a.target, x: a.at?.x ?? null, y: a.at?.y ?? null, card: a.card?.id }); },
+  tryedit() { const a = myAsk(); openTry(a.use ? { edit: true, text: a.text, use: a.use, useName: a.use.n } : { edit: true, text: a.text, target: a.target, x: a.at?.x ?? null, y: a.at?.y ?? null, card: a.card?.id }); },
   trydone() { UI.seenAsk = myAsk()?.id; draw(true); },
   card(id) {
     const c = myChar(), s = Spells.known(c, ROOM.spells).find(x => x.id === id); if (!s) return; if (armed()?.spell?.id === id) return BattleMap.setMode(null);
     if (c.level < s.lvl) return toast(`ต้องเลเวล ${s.lvl} ก่อน`, 'bad'); if (c.sp < s.cost && !c.echo?.includes(id)) return toast(`SP ไม่พอ ต้องใช้ ${s.cost}`, 'bad');
     if (s.kind === 'react') { const on = c.armed?.includes(id); return act('CAST', { spell: id }, on ? `เลิกรอ ${s.n}` : `เปิด ${s.n} รอไว้แล้ว ระบบจะใช้ให้เองเมื่อถึงจังหวะ`); }
     const now = ROOM.combat.active ? myTurn() && (s.quick ? quickLeft() : !ROOM.combat.res?.acted || (s.range === 'W' && !spent())) : ['heal', 'buff', 'teleport', 'zone', 'summon'].includes(s.kind);
-    if (ROOM.combat.active && !now && s.kind !== 'free') return toast(myTurn() ? s.quick ? 'ท่าเร็วใช้ได้ตาละหนึ่งครั้ง' : 'ใช้แอ็กชันแล้ว ใช้ได้แค่การ์ดที่มีป้าย "เร็ว"' : 'ยังไม่ถึงตาคุณ อยากทำอะไรระหว่างรอ กด "ทำอะไรก็ได้"');
+    if (ROOM.combat.active && !now && s.kind !== 'free') return toast(myTurn() ? s.quick ? 'ท่าเร็วใช้ได้ตาละหนึ่งครั้ง' : 'ใช้แอ็กชันแล้ว ใช้ได้แค่การ์ดที่มีป้าย "เร็ว"' : notYet());
     if (s.kind === 'free' || !now) return openTry({ card: s.id });      // ใช้นอกการต่อสู้: ขอ DM ได้เสมอ
     UI.try = null; if (!s.shape && s.range === 0) return act('CAST', { spell: id }); BattleMap.setMode({ k: 'spell', spell: s, range: s.range === 'W' ? weaponOf(c).range : s.range, from: tokenId() });
   },
   upc(n) { const m = armed(); if (m) { m.up = +n; draw(true); } }, moremv() { UI.moreMv = !UI.moreMv; draw(true); },
   grap() { if (armed()?.grap) return BattleMap.setMode(null); UI.try = null; UI.how ??= 'trip'; BattleMap.setMode({ k: 'attack', grap: true, range: 5, from: tokenId(), go: (id) => act('GRAPPLE', { target: id, how: UI.how }) }); },
   helpmv() { const l = ROOM.party.filter(p => p.key !== myKey() && p.char.hp > 0); if (!l.length) return toast('ยังไม่มีเพื่อนให้ช่วย', 'bad'); if (l.length === 1) return act('HELP', { key: l[0].key }); toast('คลิกเพื่อนบนแมพที่จะช่วย'); BattleMap.setMode({ k: 'pick', go(id) { if (id?.[0] !== 'p') return toast('คลิกที่เพื่อน', 'bad'); act('HELP', { key: id.slice(2) }); BattleMap.setMode(null); } }); },
-  weapon() { const w = weaponOf(myChar()); if (!ROOM.combat.active) return openTry({ text: typed(`ใช้${w.name} `) }); if (!myTurn()) return toast('ยังไม่ถึงตาคุณ อยากทำอะไรระหว่างรอ กด "ทำอะไรก็ได้"'); if (spent()) return toast('ใช้แอ็กชันแล้ว กดจบเทิร์นได้เลย'); if (armed()?.k === 'attack') return BattleMap.setMode(null); UI.try = null; BattleMap.setMode({ k: 'attack', range: w.range, from: tokenId(), go: (id) => act('ATK_DECLARE', { target: id.slice(2), using: w.name }) }); },
+  weapon() { const w = weaponOf(myChar()); if (!ROOM.combat.active) return openTry({ text: typed(`ใช้${w.name} `) }); if (!myTurn()) return toast(notYet()); if (spent()) return toast('ใช้แอ็กชันแล้ว กดจบเทิร์นได้เลย'); if (armed()?.k === 'attack') return BattleMap.setMode(null); UI.try = null; BattleMap.setMode({ k: 'attack', range: w.range, from: tokenId(), go: (id) => act('ATK_DECLARE', { target: id.slice(2), using: w.name }) }); },
   twist() { const m = armed(), s = m?.spell; openTry(s ? { card: s.id, text: '' } : { text: typed(`ใช้${weaponOf(myChar()).name} `) }); },
   disarm() { BattleMap.setMode(null); }, casthere() { BattleMap.castHere(); }, death() { rollDice({ sides: 20, count: 1, mod: 0, mode: 'NORMAL', reason: 'ทอยรอดตาย', purpose: 'death' }); },
 });
@@ -63,6 +65,29 @@ function meter(id) {
   const t = ROOM.map.tokens[id], r = ROOM.combat.res || {}; if (!t) return ''; const max = t.speed * (1 + (r.dash || 0)), left = Math.max(0, max - (r.moved || 0));
   return `<div class="meter">${ROOM.casual ? `<span>${ui('footprints')}เดินได้ทุกที่</span>` : `<span>${ui('footprints')}เดินได้อีก <b>${left * 5}</b> ฟุต</span><i class="track"><i style="width:${pct(left, max)}%"></i></i>`}<span class="act ${r.acted && !(r.left > 0) ? 'used' : ''}">${r.acted ? r.left > 0 ? `ตีได้อีก ${r.left} ครั้ง` : 'ใช้แอ็กชันแล้ว' : 'มีแอ็กชัน 1 ครั้ง'}</span></div>`;
 }
+// โหมดจริงจังนอกการต่อสู้: เดินได้ทีละช่วง แล้ว DM ให้เดินต่อ
+function trekMeter() {
+  const n = !ROOM.combat.active && ROOM.trek?.[myKey()], t = ROOM.map?.tokens[tokenId()]; if (typeof n !== 'number' || !t) return '';
+  if (n > 0) return `<div class="meter"><span>${ui('footprints')}เดินได้อีก <b>${n * 5}</b> ฟุต</span><i class="track"><i style="width:${pct(n, t.speed * 2)}%"></i></i></div>`;
+  return `<div class="meter"><span>${ui('footprints')}${byAI('เดินครบช่วงนี้แล้ว รอ DM ให้เดินต่อ', 'เดินครบช่วงนี้แล้ว')}</span>${AI().on && !ROOM.watch ? '<button class="btn btn-me" data-act="WALK_ON">เดินต่อ</button>' : ''}</div>`;
+}
+const trekDone = () => ROOM.combat.active ? [] : ROOM.party.filter(p => p.here !== false && ROOM.trek?.[p.key] <= 2);
+// จังหวะตีฉวยโอกาส: คนที่ได้จังหวะเลือกเอง หมดเวลาแล้วถือว่าปล่อยไป
+function oaBox() {
+  const q = ROOM.combat.oa; if (!q) return ''; if (UI.oa?.id !== q.id) UI.oa = { id: q.id, ms: q.ms };
+  const bar = `<i class="oa-t"><i style="animation-duration:${UI.oa.ms}ms"></i></i>`;
+  if (!q.mine || ROOM.watch) return `<div class="spot oa"><div class="spot-b"><b>จังหวะตีฉวยโอกาส</b><p>รอ <b>${h(q.a)}</b> ตัดสินใจว่าจะตี <b>${h(q.b)}</b> ไหม</p>${bar}</div></div>`;
+  return `<div class="spot oa mine"><div class="spot-b"><b>จังหวะตีฉวยโอกาส!</b><p><b>${h(q.b)}</b> กำลังเดินหนี<br><b>${h(q.a)}</b> ตีได้หนึ่งครั้ง</p><small>ไม่เสียแอ็กชันในตาหน้า แต่ใช้ได้รอบละครั้ง ถ้าไม่เลือกถือว่าปล่อยไป</small>${bar}</div><button class="btn btn-lg" data-act="OA" data-p="${P({ id: q.id, yes: false })}">ปล่อยไป</button><button class="btn btn-me btn-lg" data-act="OA" data-p="${P({ id: q.id, yes: true })}">${ui('swords')}ตีเลย</button></div>`;
+}
+// เดินออกแล้วจะโดนตี: เตือนก่อน ยังไม่เดิน
+function warnBox() {
+  const q = ROOM.combat.warn; if (!q || UI.nowarn === `${q.x},${q.y}`) return ''; const r = ROOM.combat.res || {}, d = P({ x: q.x, y: q.y, sure: true });
+  return `<div class="spot oa"><div class="spot-b"><b>เดินออกแบบนี้อาจโดนตีฉวยโอกาส</b><p>คนที่จะได้จังหวะตี: <b>${h(q.who.join(', '))}</b></p>${r.acted ? '' : '<small>ถอยฉากใช้แอ็กชันของตานี้ แต่เดินออกได้โดยไม่โดนตี</small>'}</div><button class="btn" data-do="warnno">ไม่เดิน</button>${r.acted ? '' : `<button class="btn" data-do="warnsafe:${q.x},${q.y}">ถอยฉากก่อน</button>`}<button class="btn btn-me btn-lg" data-act="MOVE" data-p="${d}">เดินเลย</button></div>`;
+}
+Object.assign(DO, {
+  warnno() { const q = ROOM.combat.warn; UI.nowarn = q ? `${q.x},${q.y}` : ''; draw(true); },
+  async warnsafe(p) { const [x, y] = p.split(',').map(Number); if (await act('DISENGAGE')) await act('MOVE', { x, y }); },
+});
 function attackResult(a) {
   if (!a?.hit) return ''; const r = a.hit, d = a.dmgResult;
   return `<div class="slip ${r.ok ? 'good' : 'bad'}"><p><b>${h(a.actorName)}</b> <span data-en="uses ${h(TR(a.using))} on">ใช้ ${h(a.using)} กับ</span> <b>${h(a.targetName)}</b></p><p>${rollMath(r.d, a.bonus, r.total)} <span data-en="Needed ${a.dc}, ${r.ok ? (r.crit ? 'critical hit' : 'hit') : 'miss'}${d ? ' for ' : ''}">ต้องได้ ${a.dc}, ${r.ok ? (r.crit ? 'คริติคอล!' : 'โดน') : 'พลาด'}${d ? ' ดาเมจ ' : ''}</span>${d ? `<b>${d.total}</b>` : ''}</p></div>`;
@@ -77,6 +102,7 @@ function spotlight(c) {
   const me = myKey(), w = !!ROOM.watch, call1 = (ROOM.calls || []).find(x => x.who[me] === null), a = ROOM.action, ask = myAsk();
   const spark = (t, d = {}) => c.insp ? `<button class="btn" data-act="${t}" data-p="${P({ ...d, insp: true })}" title="ทอยสองลูก เอาลูกที่สูง ใช้แล้วหมดไป">${ui('sparkles')}ใช้แรงบันดาลใจ</button>` : '';
   const big = (l, dc, body, btn) => `<div class="spot">${need(dc)}<div class="spot-b"><b>${l}</b>${body}</div>${w ? '' : btn}</div>`;
+  if (ROOM.combat.oa) return oaBox(); if (!w && warnBox()) return warnBox();
   if (call1) { const b = call1.bonus?.[me] ?? mod(c.stats[call1.stat]) + (call1.prof ? c.prof : 0); return big(`${byAI('DM ขอให้ทอย', 'ถึงจังหวะทอย')}${callLabel(call1)}`, call1.dc, `<p>${h(call1.reason || '')}</p><small>${call1.dc ? `โอกาสผ่าน ${chance(call1.dc, b, call1.mode)}, ` : ''}บวก ${fmt(b)}${call1.fail?.dmg ? `, ไม่ผ่านโดน ${h(call1.fail.dmg)}` : ''}</small>`, `${spark('CALL_ROLL', { id: call1.id })}<button class="btn btn-me btn-lg" data-act="CALL_ROLL" data-p="${P({ id: call1.id })}">ทอยเลย</button>`); }
   if (ask?.stage === 'roll') { const k = ask.rule; return big(`ทอย${callLabel(k)}${k.contest ? ` สู้กับ ${h(k.contest)}` : ''}`, k.dc, `<p class="pen">${h(ask.text)}</p><small>${k.dc ? `โอกาสสำเร็จ ${chance(k.dc, k.bonus, k.mode)}, ` : ''}บวก ${fmt(k.bonus)}${k.mode === 'ADV' ? ', ได้เปรียบ' : k.mode === 'DIS' ? ', เสียเปรียบ' : ''}</small>`, `${spark('TRY_ROLL')}<button class="btn btn-me btn-lg" data-act="TRY_ROLL">ทอยเลย</button>`); }
   if (a && a.stage !== 'done' && a.actor.type === 'player' && a.actor.id === me) {
@@ -98,9 +124,9 @@ const small = tiny, TAP = () => small() || matchMedia('(pointer: coarse)').match
 // โต๊ะที่ไม่มีคนเป็น DM ไม่พูดเหมือนมี
 const byAI = (human, ai) => AI().on ? ai : human;
 // ทุกอย่างที่ผู้เล่นทำต่อจากคำตอบของ DM = อ่านแล้ว ไม่ต้องกดปิดเอง
-window.onAct = (t) => { if (!ROOM || isDM()) return; if (t === 'MOVE') store.set('dnd.did.move', true); if (t === 'TRY') store.set('dnd.did.try', true); if (/^(MOVE|TRY|CAST|ATK_DECLARE|INTERACT|END_TURN)$/.test(t)) { const a = myAsk(); if (a?.stage === 'done' && Date.now() - (born[a.id]?.t || Date.now()) > 1500) UI.seenAsk = a.id; } };
+window.onAct = (t) => { if (!ROOM || isDM()) return; if (t === 'MOVE') { UI.nowarn = ''; store.set('dnd.did.move', true); } if (t === 'TRY') store.set('dnd.did.try', true); if (/^(MOVE|TRY|CAST|ATK_DECLARE|INTERACT|END_TURN)$/.test(t)) { const a = myAsk(); if (a?.stage === 'done' && Date.now() - (born[a.id]?.t || Date.now()) > 1500) UI.seenAsk = a.id; } };
 BattleMap.hooks.easy = () => ROOM.combat.active && !isDM() && !ROOM.watch && myTurn() && !spent() && !ROOM.action?.stage?.startsWith('roll') && !UI.try ? weaponOf(myChar()).range : 0;
-const say = (t) => `<button class="say-b" data-do="try">${ui('pencil')}<span class="pen">${t}</span></button>`;
+const say = (t) => noAsk() ? `<p class="say-no">${h(noAsk())}</p>` : `<button class="say-b" data-do="try">${ui('pencil')}<span class="pen">${t}</span></button>`;
 function hand(c) {
   const inF = ROOM.combat.active, mine = myTurn(), used = spent(), w = weaponOf(c), m = armed(), prone = c.statuses.some(s => /Prone/.test(s)), can = mine && !ROOM.combat.res?.acted, deep = !ROOM.casual;
   const md = (d, icon, n, tip, on) => `<button class="card move ${on ? 'on' : ''}" data-do="${d}" title="${h(tip)}"><span class="card-art">${ic(icon)}</span><b>${n}</b><small>${h(tip)}</small></button>`;
@@ -108,7 +134,7 @@ function hand(c) {
   const known = Spells.known(c, ROOM.spells), one = (s) => { const echo = c.echo?.includes(s.id), on = c.armed?.includes(s.id), no = c.level < s.lvl ? `เลเวล ${s.lvl}` : !echo && c.sp < s.cost ? 'SP ไม่พอ' : ''; return card(s, { attr: `data-do="card:${h(s.id)}"`, on: m?.spell?.id === s.id || on, off: no, free: echo, flag: s.kind === 'react' ? (on ? 'รออยู่' : 'กดรอไว้') : '', cls: `${s.custom ? 'hand-made' : ''} ${mine && s.kind !== 'react' && !canPlay(s) ? 'faded' : ''}` }); };
   // ท่าที่ใช้ไม่บ่อยและท่าที่เลเวลยังไม่ถึง พับไว้ใต้การ์ดใบเดียว
   const moves = (inF && can ? mv('DASH', 'run', 'พุ่งตัว', 'เดินได้เพิ่มอีกเท่า') + mv('DISENGAGE', 'return-arrow', 'ถอยฉาก', 'หนีโดยไม่โดนตี') + mv('DODGE', 'dodging', 'ตั้งท่าหลบ', 'โดนตียากขึ้น') : '') + (inF && deep && mine && !used ? md('grap', 'manacles', 'จับหรือผลัก', 'ล็อกไว้ ผลักล้ม หรือดันออก', m?.grap) : '') + (inF && deep && can ? md('helpmv', 'shaking-hands', 'ช่วยเพื่อน', 'เพื่อนตีครั้งหน้าได้เปรียบ') + mv('HIDE', 'hidden', 'ซ่อนตัว', 'ผ่านแล้วตีครั้งหน้าได้เปรียบ') + mv('READY', 'hourglass', 'รอจังหวะ', 'ตีศัตรูตัวแรกที่เข้ามาใกล้') : ''), more = moves + known.filter(s => c.level < s.lvl).map(one).join('');
-  return `<div class="hand ${inF && !mine ? 'wait' : ''}" data-scroll="hand">${inF ? `<button class="card blank" data-do="try"><span class="pen">ทำอะไรก็ได้</span><small>${byAI('พิมพ์เอง DM ตัดสิน', 'พิมพ์ได้เลย')}</small></button>` : ''}${inF && mine && prone ? mv('STAND', 'person', 'ลุกขึ้น', 'ใช้ระยะเดินครึ่งหนึ่ง') : ''}
+  return `<div class="hand ${inF && !mine ? 'wait' : ''}" data-scroll="hand">${inF && !noAsk() ? `<button class="card blank" data-do="try"><span class="pen">ทำอะไรก็ได้</span><small>${byAI('พิมพ์เอง DM ตัดสิน', 'พิมพ์ได้เลย')}</small></button>` : ''}${inF && mine && prone ? mv('STAND', 'person', 'ลุกขึ้น', 'ใช้ระยะเดินครึ่งหนึ่ง') : ''}
     ${card({ n: w.name, icon: w.icon, fx: w.range > 10 ? 'arrow' : 'slash' }, { attr: 'data-do="weapon"', on: m?.k === 'attack' && !m.grap, cls: mine && used ? 'faded' : '', off: `${w.range <= 10 ? 'ตีธรรมดา' : ROOM.casual ? 'ยิงธรรมดา' : `ยิงธรรมดา ไกล ${w.range} ฟุต`} ${w.dmg}`, flag: ROOM.rules?.mastery && Rules.mastery(w.name, c.classKey)?.n, tip: `โอกาสโดนบวก ${fmt(w.hit)}${ROOM.rules?.mastery && Rules.mastery(w.name, c.classKey) ? ' · ' + Rules.mastery(w.name, c.classKey).d : ''}` }).replace(' off ', ' ').replace('aria-disabled="true"', '')}
     ${known.filter(s => c.level >= s.lvl).sort((a, b) => mine && used ? !!b.quick - !!a.quick : 0).map(one).join('')}${more ? `<button class="card move more" data-do="moremv" aria-expanded="${!!UI.moreMv}"><span class="card-art">${ui(UI.moreMv ? 'chevron-left' : 'chevron-right')}</span><b>${UI.moreMv ? 'พับเก็บ' : 'ท่าอื่น'}</b><small>${moves ? 'พุ่งตัว หลบ ถอยฉาก' : 'ท่าที่รอเลเวลถึง'}</small></button>${UI.moreMv ? more : ''}` : ''}</div>`;
 }
@@ -140,8 +166,8 @@ function waitBar(o) {
 // เพื่อนที่ล้ม คนที่คุยได้ และของที่อยู่ใกล้ตัว: ปุ่มเดียวถึง ไม่ต้องเล็งแตะของเล็ก ๆ บนแมพ
 function nearBy(only) {
   const T = ROOM.map.tokens, t = T[tokenId()]; if (!t || ROOM.watch) return ''; const b = (d, i, n, me) => `<button class="btn ${me ? 'btn-me' : ''}" data-do="${d}">${ui(i)}${n}</button>`, out = [];
-  if (myChar()?.hp > 0) for (const p of ROOM.party) if (p.key !== myKey() && p.char.hp <= 0 && p.char.deathSaves?.f !== 3 && T['p:' + p.key]) out.push(b(`rescue:${h(p.key)}`, 'hand', `ไปช่วย${h(p.char.name)}`, true));
-  if (!only && !ROOM.combat.active) { for (const m of ROOM.monsters) { const q = T['m:' + m.id]; if (m.ally && !m.down && q && Grid.dist(t, q) <= 3) out.push(b(`tryon:m:${h(m.id)}`, 'message-circle', `คุยกับ${h(m.name)}`)); } for (const x of BattleMap.near()) out.push(b(`useat:${h(useKey(x.u))}`, 'hand', h(x.n))); }
+  if (myChar()?.hp > 0 && !noAsk()) for (const p of ROOM.party) if (p.key !== myKey() && p.char.hp <= 0 && p.char.deathSaves?.f !== 3 && T['p:' + p.key]) out.push(b(`rescue:${h(p.key)}`, 'hand', `ไปช่วย${h(p.char.name)}`, true));
+  if (!only && !ROOM.combat.active) { out.push(...Talk.near(b)); for (const x of BattleMap.near()) out.push(b(`useat:${h(useKey(x.u))}`, 'hand', h(x.n))); }
   return out.slice(0, 5).join('') + (!only && myChar()?.hp > 0 ? b('search', 'search', 'สำรวจรอบตัว') : '');
 }
 DO.rescue = async (k) => { if (await act('TRY', { target: 'p:' + k, text: `รีบเข้าไปช่วย${nameOf('p:' + k)}` }, 'ส่งแล้ว')) { BattleMap.pick(null); UI.seenAsk = null; draw(true); } };
@@ -198,12 +224,12 @@ function playerBoard() {
   else if (down) { top = mute(ask?.stage === 'ask' ? prompt1(c) : cheerBar()); body = (extra ? `<div class="hand-row">${extra}</div>` : '') + downCard(c) + (w || ask?.stage === 'ask' || c.deathSaves.f >= 3 ? '' : `<div class="explore">${say('พูดหรือทำอะไรเบา ๆ')}</div>`); }
   else {
     const near = m || ask?.stage === 'ask' ? '' : nearBy(pick), open = cardsOpen() && !sideOn, first = extra && (small() || !open) ? `<div class="hand-row">${extra}</div>` : '', idle = fight && !mine && !m && !w, fold = (t) => `<button class="btn btn-quiet cards-t" data-do="cards" aria-expanded="${open}">${ui('layers')}${open ? 'เก็บการ์ด' : t}</button>`, quiet = pick && !m && ask?.stage !== 'ask' && !c.pick && !canPath(c), talk = AI().on && !ROOM.combat.active;
-    top = sideOn ? '<b>ทางอื่นนอกจากฟัน</b><button class="btn btn-quiet" data-do="sideopen">กลับไปสู้</button>' : mute(quiet ? cheerBar() : talk && !pick && !m && ask?.stage !== 'ask' && !c.pick && !canPath(c) && !AI().err ? cheerBar() || (AI().think ? '' : waitNext()) : prompt1(c)) + (side && !m ? '<button class="btn" data-do="sideopen">ทางอื่นนอกจากฟัน</button>' : '') + (mine && !ROOM.casual ? meter(tokenId()) : '');
+    top = sideOn ? '<b>ทางอื่นนอกจากฟัน</b><button class="btn btn-quiet" data-do="sideopen">กลับไปสู้</button>' : mute(quiet ? cheerBar() : talk && !pick && !m && ask?.stage !== 'ask' && !c.pick && !canPath(c) && !AI().err ? cheerBar() || (AI().think ? '' : waitNext()) : prompt1(c)) + (side && !m ? '<button class="btn" data-do="sideopen">ทางอื่นนอกจากฟัน</button>' : '') + (mine && !ROOM.casual ? meter(tokenId()) : trekMeter()) + (fight && noAsk() && !w && ask?.stage !== 'ask' ? `<small class="ask-no">${h(noAsk())}</small>` : '');
     body = first + (fight || m || w ? near || idle ? `<div class="explore">${near}${idle ? fold('ดูท่าของฉันไว้ก่อน') : ''}</div>` : '' : `<div class="explore ${pick ? 'or' : ''}">${ask?.stage === 'ask' ? '' : say(pick ? 'หรือพิมพ์สิ่งที่อยากทำเอง' : byAI('อยากทำอะไร พิมพ์บอก DM', 'อยากทำอะไร พิมพ์ได้เลย'))}${near}${ROOM.combat.won ? '' : fold('การ์ดท่า')}</div>`) + (open ? `<div class="hand-row">${first ? '' : extra}${hand(c)}</div>` : '');
   }
   const end = mine && !ev && !w && !hot && !typing && !m && !ROOM.combat.won ? `<button class="btn btn-lg ${ROOM.combat.res?.acted ? 'btn-me' : ''}" data-act="END_TURN">จบเทิร์น</button>` : '', tray = w || ev || hot || small() ? '' : `<button class="btn ${UI.tray ? 'active' : ''}" data-set="tray=${!UI.tray}">${ui('dices')}ลูกเต๋า</button>`;
   return `<button class="mat" data-do="mysheet" title="ดูตัวละครของฉัน">${face({ key: myKey(), char: c })}<span class="mat-b"><b>${h(c.name)}</b>${bar('hp', c.hp, c.maxHp)}${bar('sp', c.sp, c.maxSp)}</span><span class="mat-ac"><small>AC</small><b>${c.ac}</b></span>${c.statuses.length || c.conc || c.thp || c.insp ? `<span class="mat-st">${c.insp ? '<span class="tag gold">แรงบันดาลใจ</span>' : ''}${c.thp ? `<span class="tag">HP ชั่วคราว ${c.thp}</span>` : ''}${c.conc ? `<span class="tag">เพ่ง ${h(c.conc)}</span>` : ''}${tags(c.statuses, false, c.effs)}</span>` : ''}</button>
-    <div class="board-b">${ev ? '' : ongoing()}${ev || hot || typing || side && !sideOn && !w ? '' : aiBar()}${top ? `<div class="prompt">${top}</div>` : ''}${body}</div>${end || tray ? `
+    <div class="board-b">${ev ? '' : ongoing()}${ev || hot || typing || side && !sideOn && !w ? '' : aiBar()}${ev || typing ? '' : Talk.bar()}${top ? `<div class="prompt">${top}</div>` : ''}${body}</div>${end || tray ? `
     <div class="board-e">${duBack(end)}${end}${tray}</div>` : ''}`;
 }
 
@@ -330,7 +356,7 @@ const untold = (q) => q.stage === 'done' && !!q.result?.total && !q.result.say &
 DO.outcome = async (id) => { const t = (UI.outc?.[id] || '').trim(); if (!t) return toast('พิมพ์ผลสั้น ๆ ก่อน', 'bad'); if (await act('OUTCOME', { id, say: t })) { document.activeElement?.blur(); delete UI.outc[id]; draw(true); } };
 function inbox() {
   UI.outc ??= {};
-  const out = [attackPending()], a = ROOM.action;
+  const out = [...Talk.inbox(), attackPending()], a = ROOM.action;
   if (!ROOM.autoMon && ROOM.combat.active && curOrder()?.type === 'player') for (const m of ROOM.monsters.filter(q => !q.down && !q.away && q.laLeft > 0 && !q.ally)) out.push(`<div class="slip"><p><b>${h(m.name)}</b> ออกท่าบอสแทรกได้อีก ${m.laLeft} ครั้ง</p><button class="btn" data-act="LEGEND" data-p="${P({ id: m.id })}">${ui('swords')}ตีแทรกตอนนี้</button></div>`);
   if (ROOM.brag?.text) out.push(`<div class="slip brag-dm"><p><b>${h(ROOM.brag.name)}</b> เล่าว่า</p><q class="pen">${h(ROOM.brag.text)}</q><div class="row wrap gap4"><button class="btn btn-main" data-act="BRAG" data-p="${P({ id: ROOM.brag.id, insp: true })}" title="ใช้ทอยแบบได้เปรียบได้หนึ่งครั้ง">${ui('sparkles')}ให้แรงบันดาลใจ</button><button class="btn" data-act="BRAG" data-p="${P({ id: ROOM.brag.id })}">เก็บ</button></div></div>`);
   for (const x of ROOM.haggles || []) if (x.stage === 'pending') out.push(haggleCard(x));
@@ -351,13 +377,13 @@ const wars = () => (ROOM.fights || []).map(f => {
 }).join('');
 function dmBoard() {
   const c = ROOM.combat, o = curOrder(), p = String(UI.panel || ''), a = p.startsWith('rule:') && ROOM.asks.find(x => x.id === p.slice(5) && x.stage === 'ask'); if (p.startsWith('rule:') && !a) UI.panel = null; const oa = p.startsWith('out:') && ROOM.asks.find(x => x.id === p.slice(4)); if (p.startsWith('out:') && !oa) UI.panel = null;
-  const b = (k, i, t) => `<button class="btn ${UI.panel === k ? 'active' : ''}" data-do="panel:${k}">${ui(i)}${t}</button>`, panel = a ? rulePanel(a) : ({ more: morePanel, do: doPanel, call: callPanel, say: sayPanel, place: placePanel, maps: mapsPanel, fight: fightPanel, rest: restPanel, give: Kit.givePanel, spots: Kit.spotList, spot: Kit.spotPanel })[UI.panel]?.() || (oa ? Kit.outPanel(oa) : ''), box = panel ? '' : inbox(), mt = !panel && o?.type === 'monster' ? monsterTurn() : '';
+  const b = (k, i, t) => `<button class="btn ${UI.panel === k ? 'active' : ''}" data-do="panel:${k}">${ui(i)}${t}</button>`, panel = a ? rulePanel(a) : ({ more: morePanel, talk: Talk.panel, do: doPanel, call: callPanel, say: sayPanel, place: placePanel, maps: mapsPanel, fight: fightPanel, rest: restPanel, give: Kit.givePanel, spots: Kit.spotList, spot: Kit.spotPanel })[UI.panel]?.() || (oa ? Kit.outPanel(oa) : ''), box = panel ? '' : inbox(), mt = !panel && o?.type === 'monster' ? monsterTurn() : '';
   const u = HIST().u, go = c.active ? c.won ? `<button class="btn btn-main" data-do="winend">${ui('check')}จบการต่อสู้และแจกรางวัล</button>` : `<button class="btn btn-quiet end-f" data-act="COMBAT_END" data-ask="จบการต่อสู้?">จบการต่อสู้</button><button class="btn ${c.res?.acted || c.res?.death ? 'btn-main' : ''}" data-act="COMBAT_NEXT">${o?.type === 'player' && !c.res?.acted && !c.res?.death ? 'ข้ามตานี้' : 'เทิร์นถัดไป'}</button>` : foesOut().length ? `<button class="btn gauge-b g${fightGauge().i} ${UI.panel === 'fight' ? 'active' : ''}" data-do="panel:fight" title="ศึกนี้หนักแค่ไหนสำหรับปาร์ตี้ และเลือกให้ฝ่ายไหนไม่ทันตั้งตัว">ศึกนี้${fightGauge().n}</button><button class="btn ${ROOM.tale && !ROOM.tale.over ? '' : 'btn-main'}" data-act="COMBAT_START">เริ่มต่อสู้</button>` : '';
-  const waitN = panel ? ROOM.asks.filter(x => x.stage === 'ask' && x.id !== a?.id).length + (ROOM.haggles || []).filter(x => x.stage === 'pending').length : 0;
-  const bar = `<div class="dm-bar"><div class="dm-tools">${b('place', 'plus', 'เสก')}${b('say', 'megaphone', 'เล่าเรื่อง')}${b('call', 'dices', 'ให้ทอย')}<button class="btn ${UI.panel === 'give' ? 'active' : ''}" data-do="give">${ui('gift')}แจกของ</button><button class="btn ${['spot', 'spots'].includes(UI.panel) ? 'active' : ''}" data-do="${['spot', 'spots'].includes(UI.panel) ? 'kitoff' : 'spots'}">${ui('eye-off')}จุดซ่อน</button>${b('maps', 'map', 'ย้ายแมพ')}<button class="btn ${['more', 'do', 'rest'].includes(UI.panel) ? 'active' : ''}" data-do="panel:more">${ui('layers')}เพิ่มเติม</button></div>
-      <div class="dm-main">${waitN ? `<button class="btn ask-n" data-set="panel=null">${ui('message-circle')}รอตอบ ${waitN}</button>` : ''}${c.active && o ? `<span class="dm-turn">ตาของ <b>${h(o.name)}</b></span>` : ''}<button class="btn btn-quiet" data-do="back" ${u ? '' : 'disabled'} title="${u ? `ย้อน: ${u} (Ctrl+Z)` : 'ยังไม่มีอะไรให้ย้อน'}">${ui('undo-2')}ย้อน</button>${go}</div></div>`;
+  const td = trekDone(), waitN = panel ? ROOM.asks.filter(x => x.stage === 'ask' && x.id !== a?.id).length + (ROOM.haggles || []).filter(x => x.stage === 'pending').length : 0;
+  const bar = `<div class="dm-bar"><div class="dm-tools">${b('place', 'plus', 'เสก')}${b('say', 'megaphone', 'เล่าเรื่อง')}<button class="btn ${UI.panel === 'talk' ? 'active' : ''}" data-do="dmtalk">${ui('message-circle')}<span>คุยเป็น NPC</span>${Talk.waiting() ? `<i class="tk-n">${Talk.waiting()}</i>` : ''}</button>${b('call', 'dices', 'ให้ทอย')}<button class="btn ${UI.panel === 'give' ? 'active' : ''}" data-do="give">${ui('gift')}แจกของ</button><button class="btn ${['spot', 'spots'].includes(UI.panel) ? 'active' : ''}" data-do="${['spot', 'spots'].includes(UI.panel) ? 'kitoff' : 'spots'}">${ui('eye-off')}จุดซ่อน</button>${b('maps', 'map', 'ย้ายแมพ')}<button class="btn ${['more', 'do', 'rest'].includes(UI.panel) ? 'active' : ''}" data-do="panel:more">${ui('layers')}เพิ่มเติม</button></div>
+      <div class="dm-main">${waitN ? `<button class="btn ask-n" data-set="panel=null">${ui('message-circle')}รอตอบ ${waitN}</button>` : ''}${c.active && o ? `<span class="dm-turn">ตาของ <b>${h(o.name)}</b></span>` : ''}<button class="btn btn-quiet" data-do="back" ${u ? '' : 'disabled'} title="${u ? `ย้อน: ${u} (Ctrl+Z)` : 'ยังไม่มีอะไรให้ย้อน'}">${ui('undo-2')}ย้อน</button>${td.length ? `<button class="btn btn-main" data-act="WALK_ON" title="เดินครบแล้ว: ${h(td.map(p => p.char.name).join(', '))}">${ui('footprints')}ให้เดินต่อ <i class="tk-n">${td.length}</i></button>` : ''}${go}</div></div>`;
   if (panel && aimBar()) return aimBar();
-  return `${panel && tiny() ? '' : wars()}${panel ? '' : ongoing()}${bar}
+  return `${oaBox()}${panel && tiny() ? '' : wars()}${panel ? '' : ongoing()}${bar}
     ${panel || (AI().on ? aiDesk() : '') + (box || mt ? `<div class="inbox" data-scroll="inbox">${mt}${box}</div>` : AI().on ? '' : (ROOM.party.length ? story() || guide() : guide() || story()) || `<p class="dm-idle">${c.won ? 'ชนะแล้ว! ให้ผู้เล่นเล่าท่าสุดท้ายก่อนก็ได้ แล้วกดปุ่มแจกรางวัล' : c.active ? `รอ <b>${h(o?.name)}</b> เล่น เมื่อผู้เล่นพิมพ์ว่าจะทำอะไร คำขอจะมาอยู่ตรงนี้` : ROOM.fights?.length ? 'ที่นี่ยังไม่มีคำขอ' : 'ยังไม่มีคำขอ เมื่อผู้เล่นกดของบนแมพหรือพิมพ์ว่าอยากทำอะไร คำขอจะมาอยู่ตรงนี้'}${ROOM.tale && !ROOM.tale.over && (UI.tab !== 'tale' || !UI.rail) ? ` <button class="btn" data-do="taletab">${ui('book-open')}กลับไปที่เนื้อเรื่อง</button>` : ''}</p>`)}`;
 }
 new ResizeObserver(() => document.documentElement.style.setProperty('--bh', $('#board').offsetHeight + 'px')).observe($('#board'));      // ลูกเต๋าและป้ายผลลอยเหนือกระดาน ไม่ทับปุ่ม

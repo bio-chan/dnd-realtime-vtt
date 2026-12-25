@@ -14,7 +14,7 @@ const duMon = (id) => (ROOM.monsters || []).find(m => 'm:' + m.id === id) || DU.
 const duFight = () => !!ROOM && !isDM() && ROOM.watch !== '*' && prefs.duel !== false && !!ROOM.combat?.active && !ROOM.combat.won && !!myChar() && !!ROOM.map?.tokens?.[duId()] && ROOM.combat.order.some(o => o.type === 'player' && o.id === myKey());
 const duFoes = () => { const T = ROOM.map?.tokens || {}, me = T[duId()]; return me ? (ROOM.monsters || []).filter(m => !m.down && !m.ally && !m.owner && T['m:' + m.id]).sort((a, b) => Grid.dist(me, T['m:' + a.id]) - Grid.dist(me, T['m:' + b.id])) : []; };
 const duFoe = () => { const l = duFoes(); return l.find(m => m.id === UI.duel.foe) || l[0] || null; };
-function duView() { if (!duFight() || !myTurn() || UI.duel.off || myChar().hp <= 0 || (BattleMap.mode && !DU.send) || !duFoe()) return false; const s = sideAsk(); return !(s && UI.side === s.id); }
+function duView() { if (!duFight() || !myTurn() || UI.duel.off || ROOM.combat.oa || ROOM.combat.warn || myChar().hp <= 0 || (BattleMap.mode && !DU.send) || !duFoe()) return false; const s = sideAsk(); return !(s && UI.side === s.id); }
 const duMenuOn = () => DU.on && !ROOM.watch && duView();
 const duBack = (end) => end && UI.duel.off && duFight() && myChar().hp > 0 && duFoe() ? '<button class="btn btn-lg btn-me" data-do="duel">กลับจอสู้</button>' : '';
 const duReach = (f, w) => { const T = ROOM.map.tokens, a = T[duId()], b = T['m:' + f.id]; return BattleMap.stepTo('m:' + f.id, w.range) || (w.range > 10 && a && b && Grid.dist(a, b) * 5 <= w.range * 3 ? { here: true } : null); };
@@ -70,7 +70,7 @@ function duelMenu(c, extra, side, wait) {
   if (t === 'skill') body = `<div class="du-list">${head(`ท่าพิเศษ ใช้กับ ${f.name}`, `SP ${c.sp}/${c.maxSp}`)}${hand(c)}</div>`;
   else if (t === 'who') body = `<div class="du-list">${head('ใช้กับใคร')}<div class="du-who">${[{ key: myKey(), char: c }, ...team].map(p => `<button class="btn" data-do="duWho:${h(p.key)}">${face(p)}<b>${h(p.char.name)}</b></button>`).join('')}</div></div>`;
   else if (t === 'item') body = `<div class="du-list">${head('ของในกระเป๋า')}<div class="du-its">${use.map(i => `<div class="du-it"><button class="btn" data-do="duUse:${h(i.uid)}">${ic(i.icon)}<span><b>${h(i.name)}${i.qty > 1 ? ` ${i.qty} ชิ้น` : ''}</b><small>ใช้เลย: ${h(itemMeta(i))}</small></span></button><button class="btn" data-do="tryitem:${h(i.name)}">ใช้แบบอื่น</button></div>`).join('')}${odd.length ? `<p class="du-or">${byAI('ของอื่น บอกว่าจะทำอะไรกับมัน แล้ว DM ตัดสิน', 'ของอื่น บอกว่าจะทำอะไรกับมัน')}</p>` : ''}${odd.map(i => `<button class="btn" data-do="tryitem:${h(i.name)}">${ic(i.icon)}<span><b>${h(i.name)}</b><small>ใช้ทำอะไรก็ได้</small></span></button>`).join('')}${use.length + odd.length ? '' : '<p>กระเป๋าว่างอยู่</p>'}</div></div>`;
-  else body = `<div class="du-btns">${btn(`hit ${used ? 'off' : ''}`, 'data-do="duHit"', w.icon, 'โจมตี', used ? 'ตีไปแล้วเทิร์นนี้' : !go ? 'ไกลไป เดินบนแมพก่อน' : go.here ? `ตีธรรมดาด้วย ${w.name} ${w.dmg}` : `เดินเข้าไปตีด้วย ${w.name}`)}${btn('skill', 'data-do="duTab:skill"', 'magic-swirl', 'ท่า', 'ท่าพิเศษ เวท สกิล')}${btn('item', 'data-do="duTab:item"', 'knapsack', 'ของ', 'ยาและของในกระเป๋า')}${btn('free', 'data-do="duTry"', 'sparkles', 'ทำอะไรก็ได้', byAI('พิมพ์เอง แล้ว DM ตัดสิน', 'พิมพ์เอง แล้ว AI เล่าผล'))}${btn('low', 'data-do="duMap"', '', 'ดูแมพ / เดิน', left > 0 ? `เดินได้อีก ${left} ฟุต` : '')}${btn(`low end ${used ? 'go' : ''}`, 'data-act="END_TURN"', '', 'จบเทิร์น', '')}</div>`;
+  else body = `<div class="du-btns">${btn(`hit ${used ? 'off' : ''}`, 'data-do="duHit"', w.icon, 'โจมตี', used ? 'ตีไปแล้วเทิร์นนี้' : !go ? 'ไกลไป เดินบนแมพก่อน' : go.here ? `ตีธรรมดาด้วย ${w.name} ${w.dmg}` : `เดินเข้าไปตีด้วย ${w.name}`)}${btn('skill', 'data-do="duTab:skill"', 'magic-swirl', 'ท่า', 'ท่าพิเศษ เวท สกิล')}${btn('item', 'data-do="duTab:item"', 'knapsack', 'ของ', 'ยาและของในกระเป๋า')}${btn(`free ${noAsk() ? 'off' : ''}`, 'data-do="duTry"', 'sparkles', 'ทำอะไรก็ได้', noAsk() || byAI('พิมพ์เอง แล้ว DM ตัดสิน', 'พิมพ์เอง แล้ว AI เล่าผล'))}${btn('low', 'data-do="duMap"', '', 'ดูแมพ / เดิน', left > 0 ? `เดินได้อีก ${left} ฟุต` : '')}${btn(`low end ${used ? 'go' : ''}`, 'data-act="END_TURN"', '', 'จบเทิร์น', '')}</div>`;
   return `<div class="du-cmd ${t ? 'wide' : ''}">${say}${body}</div>`;
 }
 Object.assign(DO, {
@@ -86,7 +86,7 @@ Object.assign(DO, {
     if (spent()) return toast('เทิร์นนี้ตีไปแล้ว ใช้ท่าเร็ว เดิน หรือจบเทิร์นได้เลย'); DU.busy = true;
     try {
       const s = ROOM.casual ? { here: true } : duReach(f, w); if (!s) return toMap(`${f.name} อยู่ไกลเกินเดินถึงในเทิร์นนี้ เดินเข้าไปใกล้ก่อน`);
-      if (!s.here && !await act('MOVE', { x: s.x, y: s.y })) return toMap();
+      if (!s.here && (!await act('MOVE', { x: s.x, y: s.y }) || ROOM.combat.warn || ROOM.combat.oa)) return toMap();
       if (!await act('ATK_DECLARE', { target: f.id, using: w.name })) toMap();
     } finally { DU.busy = false; }
   },

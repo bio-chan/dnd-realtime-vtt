@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&family=Mali:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="talk.css">
 </head>
 <body>
 
@@ -202,6 +203,7 @@
     <nav id="mode-tabs" class="modes" aria-label="หน้าจอของ DM"></nav>
     <div id="turn-order" class="order" aria-label="ลำดับเทิร์น"></div>
     <div class="bar-end">
+      <button class="btn hidden" id="btn-talk"></button>
       <button class="btn hidden" id="btn-shop"></button>
       <button class="btn hidden" id="btn-peek"></button>
       <button class="btn-ic" id="btn-rail" aria-label="เปิดหรือปิดแผงข้าง"></button>
@@ -246,6 +248,9 @@
 <!-- ============ ร้านค้า (ผู้เล่น) ============ -->
 <div id="shop-page" class="shop-page hidden"></div>
 
+<!-- ============ คุยกับ NPC (ผู้เล่น) ============ -->
+<div id="talk" class="talk hidden" role="dialog" aria-label="คุยกับ NPC" tabindex="-1"></div>
+
 <!-- ============ หน้าต่างย่อย ============ -->
 <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
   <div class="modal-box">
@@ -287,6 +292,7 @@
 <script src="duel.js"></script>
 <script src="tale.js"></script>
 <script src="ai.js"></script>
+<script src="talk.js"></script>
 <script src="studio.js"></script>
 <script src="upload.js"></script>
 </body>

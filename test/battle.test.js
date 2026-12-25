@@ -27,6 +27,10 @@ const hero = (name, classKey, extra = {}) => ({ name, classKey, raceKey: 'human'
   await a.bad('MAP_PAINT', { cells: [[3, 3]], t: '#' }, /DM/); await a.bad('PLACE', { id: A, x: 9, y: 9 }, /DM/); pass('ผู้เล่นแก้แมพหรือวาร์ปตัวเองไม่ได้');
   await dm.ok('PLACE', { id: A, x: 2, y: 6 }); await dm.ok('PLACE', { id: B, x: 2, y: 9 });
   await a.ok('MOVE', { x: 6, y: 6 }); assert.deepEqual([T(b, A).x, T(b, A).y], [6, 6]); assert(b.fx.some(f => f.k === 'move' && f.path.length === 5)); pass('เดินแล้วทุกคนเห็นเส้นทางเดียวกัน');
+  // โหมดจริงจังนอกการต่อสู้: เดินได้ช่วงละสองเท่าของความเร็ว แล้วรอ DM ให้เดินต่อ
+  assert.equal(a.room.trek[A.slice(2)], 8); await a.ok('MOVE', { x: 14, y: 6 }); assert.equal(a.room.trek[A.slice(2)], 0); assert.equal(b.room.trek[B.slice(2)], 12); await a.bad('MOVE', { x: 13, y: 6 }, /รอ DM ให้เดินต่อ/); await a.bad('WALK_ON', {}, /DM/); await dm.ok('WALK_ON'); assert.equal(a.room.trek[A.slice(2)], 12);
+  await a.bad('MOVE', { x: 1, y: 11 }, /ไกลเกินไป/); await a.ok('MOVE', { x: 6, y: 6 }); pass('โหมดจริงจัง: เดินได้เป็นช่วง ครบแล้วรอ DM ให้เดินต่อ');
+  await dm.ok('SET_OPT', { k: 'roam', v: true }); assert.equal(a.room.trek, null); await a.ok('MOVE', { x: 14, y: 6 }); await a.ok('MOVE', { x: 6, y: 6 }); pass('DM เปิดเดินอิสระได้');
   await a.bad('MOVE', { x: 0, y: 6 }, /ไม่ได้/); await a.bad('MOVE', { x: 2, y: 9 }, /ไม่ได้/); pass('เดินเข้ากำแพงหรือทับเพื่อนไม่ได้');
 
   // หมอก + ผนังกั้นทั้งแผ่น: มอนสเตอร์อีกฝั่งต้องไม่หลุดไปถึงผู้เล่น
@@ -43,7 +47,10 @@ const hero = (name, classKey, extra = {}) => ({ name, classKey, raceKey: 'human'
   await a.ok('ATK_DECLARE', { target: mid, using: 'ดาบยาว' }); assert.equal(a.room.action.stage, 'roll_hit'); assert.equal(a.room.action.dmg, '1d8+3'); assert.equal(a.room.action.bonus, 5); assert.equal(a.room.action.dc, 5); pass('กติกาอัตโนมัติ: ใช้ AC ดาเมจอาวุธ และโบนัสจริง');
   await a.ok('ATK_HIT'); if (a.room.action.stage === 'roll_dmg') { const hp = dm.room.monsters[0].hp; await a.ok('ATK_DMG'); assert.equal(dm.room.monsters[0].hp, hp - a.room.action.dmgResult.total); }
   await a.bad('ATK_DECLARE', { target: mid, using: 'ดาบยาว' }, /แอ็กชัน/); await a.bad('DASH', {}, /แอ็กชัน/); pass('หนึ่งเทิร์นหนึ่งแอ็กชัน');
-  a.fx = []; await a.ok('MOVE', { x: 14, y: 6 }); assert(a.fx.some(f => f.k === 'hit' && f.label === 'ฉวยโอกาส')); pass('ถอยจากศัตรูโดนโจมตีฉวยโอกาส');
+  a.fx = []; await a.ok('MOVE', { x: 14, y: 6 }); assert.equal(T(a, A).x, 15); assert.equal(a.room.combat.warn.who.length, 1); assert.equal(b.room.combat.warn, undefined); assert.equal(dm.room.combat.warn, undefined); pass('จะโดนตีฉวยโอกาส: เตือนก่อน ยังไม่เดิน');
+  const OA = () => dm.room.combat.oa; await a.ok('MOVE', { x: 14, y: 6, sure: true }); assert.equal(OA().mine, true); assert.equal(a.room.combat.oa.mine, false); assert(!a.fx.some(f => f.k === 'hit' && f.label === 'ฉวยโอกาส')); await a.bad('END_TURN', {}, /ฉวยโอกาส/); await a.bad('OA', { id: OA().id, yes: false }, /./);
+  await dm.ok('OA', { id: OA().id, yes: true }); assert.equal(OA(), undefined); assert(a.fx.some(f => f.k === 'hit' && f.label === 'ฉวยโอกาส')); assert.equal(T(a, A).x, 14); pass('ฝั่งที่ได้จังหวะเป็นคนเลือกตีฉวยโอกาส ไม่มีการตีเองทันที');
+  await until(M); await until(A); a.fx = []; await a.ok('MOVE', { x: 15, y: 6 }); await a.ok('MOVE', { x: 14, y: 6, sure: true }); await dm.ok('OA', { id: OA().id, yes: false }); assert(!a.fx.some(f => f.label === 'ฉวยโอกาส')); assert.equal(T(a, A).x, 14); pass('ปล่อยไปก็ได้ แล้วเดินต่อจนถึงที่หมาย');
   await until(M); await until(A); a.fx = []; await a.ok('MOVE', { x: 15, y: 6 }); await a.ok('DISENGAGE'); await a.ok('MOVE', { x: 13, y: 6 }); assert(!a.fx.some(f => f.label === 'ฉวยโอกาส')); pass('Disengage ถอยได้ปลอดภัย');
 
   await until(M); const before = T(dm, M).x; await dm.ok('MON_AUTO'); assert(T(dm, M).x < before && dm.room.action?.hit); pass('AI มอนสเตอร์เดินเข้าหาและโจมตีเอง');

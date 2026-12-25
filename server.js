@@ -369,9 +369,9 @@ function roomView(room, me) {
         code: room.code, name: room.name, isDM, me,
         dm: { key: room.dm, name: dmU?.username || room.dm, online: online.has(room.dm) || !!room.host }, ai: AiDm.view(room, me),
         party, monsters,
-        combat: { ...fight, order, won: !!fight.active && fight.order.some(o => o.type === 'monster') && fight.order.every(o => o.type !== 'monster' || (room.monsters.find(m => m.id === o.id)?.down ?? true)) }, split: apart, fights: fightList(room, here, isDM), fightAt: fight.active ? null : fightList(room, here, isDM)[0] || null,
-        action: room.action ? actionView(room, me, isDM) : null, map: Battle.view(room, me, isDM), ...Play.view(room, me, isDM), spells: spellsOf(dmU),
-        autoRules: room.autoRules, casual: !!room.casual, lan: isDM ? lanUrl() : undefined, autoMon: !!room.autoMon, lockMove: !!room.lockMove, askUse: room.askUse !== false, rules: room.rules || {},
+        combat: { ...fight, let: undefined, warn: fight.warn?.key === me ? fight.warn : undefined, oa: fight.oa ? { id: fight.oa.id, by: fight.oa.by, foe: fight.oa.foe, a: Battle.publicName(room, fight.oa.by), b: Battle.publicName(room, fight.oa.foe), mine: fight.oa.who === me, ms: Math.max(0, fight.oa.until - Date.now()) } : undefined, order, won: !!fight.active && fight.order.some(o => o.type === 'monster') && fight.order.every(o => o.type !== 'monster' || (room.monsters.find(m => m.id === o.id)?.down ?? true)) }, split: apart, fights: fightList(room, here, isDM), fightAt: fight.active ? null : fightList(room, here, isDM)[0] || null,
+        action: room.action ? actionView(room, me, isDM) : null, map: Battle.view(room, me, isDM), ...Play.view(room, me, isDM), ...Talk.view(room, me, isDM), spells: spellsOf(dmU),
+        autoRules: room.autoRules, casual: !!room.casual, lan: isDM ? lanUrl() : undefined, autoMon: !!room.autoMon, lockMove: !!room.lockMove, roam: !!room.roam, askAny: !!room.askAny, trek: Battle.trek(room), askUse: room.askUse !== false, rules: room.rules || {},
         event: room.event, shopOpen: room.shopOpen, lockTurns: room.lockTurns,
         shop: (isDM || room.shopOpen) ? (dmU?.shop || []) : [], sellRate: dmU?.sellRate ?? 0.5,
         shopName: dmU?.shopName || 'ร้านค้าของพ่อค้า',
@@ -455,7 +455,7 @@ function rollInitMonster(m, surprised) { const r = surprised ? Math.min(rand(20)
 function advanceTurn(room, dir) {
     const c = room.combat; if (!c.active || !c.order.length) return;
     room.action = null; let fresh = false;
-    const done = c.order[c.turn]; if (dir > 0) { Battle.turnEnd(room, done); if (done?.type === 'player' && room.autoMon) Battle.legend(room); }
+    const done = c.order[c.turn]; if (done?.type === 'player') Battle.hooks.turnOver?.(room, done.id); if (dir > 0) { Battle.turnEnd(room, done); if (done?.type === 'player' && room.autoMon) Battle.legend(room); }
     for (let i = 0; i < c.order.length; i++) {
         c.turn += dir;
         if (c.turn >= c.order.length) { c.turn = 0; c.round++; fresh = true; if (Battle.House.on(room, 'reinit')) { for (const o of c.order) if (o.type === 'player') rollInitPlayer(room, o.id); else { const m = room.monsters.find(m => m.id === o.id); if (m) rollInitMonster(m); } c.order.sort((a, b) => initFor(room, b) - initFor(room, a)); sys(room, '🎲 ทอยลำดับใหม่ทั้งวง', 'info'); } }
@@ -575,6 +575,7 @@ const Battle = require('./battle.js')({ beastsOf, spellsOf, db, U, uid, int, str
 const Play = require('./freeplay.js')({ addToInv, removeFromInv, spellsOf, db, U, uid, int, str, rand, mod, STATS, rollExpr, validExpr, levelFromXp, addLog, sys, emitRoll, tellAll, displayName, onCall: (room, c) => Stories.onCall(room, c) }, Battle);
 const Stories = require('./stories.js')({ beastsOf, U, uid, int, str, rand, validExpr, rollExpr, levelFromXp, cleanItem, addToInv, addLog, sys, displayName, spawnMonster, startFight, gainXp, rest, defaultShop, defaultBestiary, stockShop, addToCombat, removeFromCombat, XP_TABLE, retell: (room, text) => AiDm.retell(room, text), online: (room) => new Set(socketsIn(room.code).filter(s => !s.data.watch).map(s => s.data.user)) }, Battle, Play);
 const AiDm = require('./ai-dm.js')({ db, U, Stories, Play, Battle, socketsIn, sys, addLog, displayName, broadcast, save, str, int, rand, setPlayerHp, levelFromXp, advanceTurn, startFight, endWon, rest, spellsOf });
+const Talk = require('./talk.js')({ U, uid, int, str, rand, levelFromXp, addLog, sys, emitRoll, displayName, removeFromInv, gainXp, socketsIn, broadcast, save, Battle, Stories, Ai: AiDm });
 // ปิดการต่อสู้ ถ้าชนะในฉากของเรื่อง จดไว้ให้เหตุการณ์หลังชนะเปิดต่อ
 function endWon(room) {
     const T = room.story, foe = room.combat.order.filter(o => o.type === 'monster'), at = Battle.scene(room);
@@ -935,6 +936,7 @@ io.on('connection', (socket) => {
         }
         if (Play.has(t)) { const err = Play.handle(room, u, p); if (typeof err === 'string') return fail(cb, err); broadcast(room); return ok(cb, err && typeof err === 'object' ? err : {}); }
 
+        if (Talk.has(t)) { const r = Talk.handle(room, u, p); if (typeof r === 'string') return fail(cb, r); save(); broadcast(room); return ok(cb); }
         if (AiDm.has(t)) { const r = AiDm.handle(room, u, p); if (typeof r === 'string') return fail(cb, r); broadcast(room); return ok(cb); }
         if (Stories.has(t)) { if (!need(isDM, 'คำสั่งนี้สำหรับ DM เท่านั้น')) return; const r = Stories.handle(room, p); if (typeof r === 'string') return fail(cb, r); broadcast(room); return ok(cb, r || {}); }
 
@@ -1071,6 +1073,8 @@ io.on('connection', (socket) => {
                 if (!need(room.combat.active, 'ยังไม่ได้เริ่มการต่อสู้')) return;
                 if (!need(isDM || (cur?.type === 'player' && cur.id === u.key), 'ยังไม่ถึงตาของคุณ')) return; const at1 = room.action;
                 if (!need(isDM || !at1 || at1.stage === 'done' || at1.actor.type !== 'player' || at1.actor.id !== u.key, 'ทอยที่ค้างอยู่ให้เสร็จก่อน แล้วค่อยจบเทิร์น')) return;
+                if (!need(isDM || !room.combat.oa, 'รอคนตีฉวยโอกาสตัดสินใจก่อน')) return;
+                if (!need(isDM || !(room.asks || []).some(a => a.key === u.key && a.cost && a.stage !== 'done'), 'DM ยังไม่ได้ตอบคำขอของคุณ รอก่อนหรือยกเลิกคำขอ')) return;
                 advanceTurn(room, 1);
                 break;
             }

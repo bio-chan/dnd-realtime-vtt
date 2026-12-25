@@ -63,7 +63,7 @@ module.exports = function createBattle(S) {
     // ออกจากแมพ: จำที่ยืนล่าสุดไว้ กลับมาเมื่อไรจะยืนที่เดิม
     function stash(sc, k) { const t = sc.tokens['p:' + k]; if (!t) return; (sc.last = sc.last || {})[k] = { x: t.x, y: t.y }; delete sc.tokens['p:' + k]; }
     function moveTo(room, k, sc, pos) {
-        const old = byId(room, whereIs(room, k)); if (old !== sc) { stash(old, k); if (room.fights[old?.id]?.combat.active) on(room, old.id, () => quit(room, k)); } (room.at = room.at || {})[k] = sc.id; delete sc.tokens['p:' + k]; place(room, sc, 'p:' + k, pos || sc.last?.[k] || sc.spawn); touch(room);
+        const old = byId(room, whereIs(room, k)); if (old !== sc) { stash(old, k); if (room.fights[old?.id]?.combat.active) on(room, old.id, () => quit(room, k)); } (room.at = room.at || {})[k] = sc.id; if (room.trek) delete room.trek[k]; delete sc.tokens['p:' + k]; place(room, sc, 'p:' + k, pos || sc.last?.[k] || sc.spawn); touch(room);
     }
     // ผู้เล่นเดินออกจากการต่อสู้ไปแมพอื่น คนสุดท้ายออก = จบการต่อสู้
     function quit(room, k) {
@@ -347,7 +347,7 @@ module.exports = function createBattle(S) {
 
     // ---------------------------------------------------------------- turn economy
     function turnStart(room, o) {
-        const c = room.combat, sc = scene(room); c.res = { moved: 0, dash: 0, disengage: false, acted: false, death: false, left: 0 };
+        const c = room.combat, sc = scene(room); c.res = { moved: 0, dash: 0, disengage: false, acted: false, death: false, left: 0 }; delete c.oa; delete c.warn; c.let = {};
         const id = idOf(o), e = ent(room, id); expire(room, id); c.reacted = c.reacted || {}; c.dodge = c.dodge || {}; delete c.reacted[id]; delete c.dodge[id]; delete c.ready?.[id]; for (const k in c.helped || {}) if (c.helped[k] === id) delete c.helped[k];
         if (e?.type === 'monster' && e.alive) {
             const m = e.obj; if (m.la) m.laLeft = m.la; for (const [k, n] of Object.entries(m.cd || {})) if (n < 9 && rand(6) >= n) delete m.cd[k];
@@ -364,7 +364,7 @@ module.exports = function createBattle(S) {
         if (!e.obj.timers) return;
         for (const [s, n] of Object.entries(e.obj.timers)) if (n <= 1) { delete e.obj.timers[s]; e.obj.statuses = e.obj.statuses.filter(x => x !== s); note(room, e.id, `⌛ ${e.name} หายจากสถานะ ${s}`); } else e.obj.timers[s] = n - 1;
     }
-    function combatEnd(room) {
+    function combatEnd(room) { room.trek = {};
         const sc = scene(room), here = crew(room, sc), foes = room.monsters.filter(m => { const h = homeOf(room, 'm:' + m.id); return !h || h === sc; });      // เฉพาะคนที่อยู่ศึกนี้ ศึกที่แมพอื่นเดินต่อ
         for (const z of [...(sc?.zones || [])]) endZone(room, sc, z, true); for (const m of room.monsters.filter(m => m.owner && homeOf(room, 'm:' + m.id) === sc)) unsummon(room, m.id, true);
         for (const k of here) { const ch = U(k)?.character; if (ch) { delete ch.conc; delete ch.esc; delete ch.echo; ch.statuses = ch.statuses.filter(s => !/Hidden/.test(s)); } }
@@ -382,6 +382,12 @@ module.exports = function createBattle(S) {
     const outOfFight = (room, o) => { if (o.type !== 'player') return false; const ds = U(o.id)?.character?.deathSaves; return U(o.id)?.character?.hp <= 0 && (ds?.f >= 3 || ds?.s >= 3); };
     const pace = (room, e) => { const n = speedSquares(e); return n ? Math.max(1, n - House.drag(scene(room), e)) : 0; };
     const moveLeft = (room, e) => { const r = room.combat.res || { moved: 0, dash: 0 }; return Math.max(0, pace(room, e) * (1 + r.dash) - r.moved); };
+    // นอกการต่อสู้ในโหมดจริงจัง: เดินได้คนละช่วง (สองเท่าของระยะหนึ่งเทิร์น) แล้วรอ DM เล่าต่อ
+    const paced = (room) => !room.casual && !room.roam && !fight(room).active;
+    const trekLeft = (room, e) => Math.max(0, pace(room, e) * 2 - (room.trek?.[refOf(e.id).id] || 0));
+    const trek = (room) => { if (!paced(room)) return null; const o = {}; for (const k of room.members) { const e = ent(room, 'p:' + k); if (e?.alive) o[k] = trekLeft(room, e); } return o; };
+    function walkOn(room, quiet) { room.trek = {}; if (!quiet) sys(room, '🚶 เดินต่อได้แล้ว ทุกคนเดินได้อีกคนละช่วง', 'info'); }
+    const online = (room) => new Set(socketsIn(room.code).filter(s => !s.data.watch).map(s => s.data.user));
 
     // ---------------------------------------------------------------- movement
     function route(room, sc, e, max, forPlayer) {
@@ -437,6 +443,36 @@ module.exports = function createBattle(S) {
     function snapAll(room) {
         for (const sc of room.scenes || []) { const seen = new Set(); for (const [id, t] of Object.entries(sc.tokens)) { const e = ent(room, id); if (!e) continue; const at = { x: t.x, y: t.y }; put(sc, t, at.x, at.y); if (!e.alive) continue; const mine = Grid.footprint({ ...at, size: e.size }).map(([x, y]) => y * sc.w + x); if (mine.some(k => seen.has(k))) place(room, sc, id, at); for (const [x, y] of Grid.footprint({ x: t.x, y: t.y, size: e.size })) seen.add(y * sc.w + x); } } touch(room);
     }
+    // ใครได้ตีฉวยโอกาสเมื่อ e ก้าวจาก now ไป next
+    function reapers(room, sc, e, now, next, foes) {
+        const c = fight(room); if (!c.active || room.casual || c.res?.disengage || trait(e, 'nimble')) return [];
+        return foes.filter(o => { if (!o.reach || c.reacted?.[o.id] || c.let?.[o.id] === e.id || !o.alive || helpless(o) || sc.tokens[o.id].hidden) return false; const b = body(room, sc, o); return Grid.dist(now, b) <= o.reach && Grid.dist(next, b) > o.reach && !Grid.sealed(sc, now, b); });
+    }
+    // ก่อนเดินจริง: เส้นทางนี้ใครจะได้ตีฉวยโอกาสบ้าง (บอกเฉพาะตัวที่มองเห็น)
+    function risk(room, e, path) {
+        const sc = scene(room), foes = others(room, sc, e).filter(o => hostile(o, e) && seenByParty(room, o.id)), hit = new Set();
+        for (let i = 1; i < path.length; i++) for (const o of reapers(room, sc, e, { ...body(room, sc, e), x: path[i - 1][0], y: path[i - 1][1] }, { x: path[i][0], y: path[i][1], size: e.size }, foes)) hit.add(o.id);
+        return [...hit];
+    }
+    // ใครเป็นคนตัดสินใจว่าจะตีไหม: ผู้เล่นเจ้าของตัว หรือ DM เมื่อคุมมอนสเตอร์เอง · ไม่มีคนอยู่หน้าจอ = ตีให้เลย
+    function chooser(room, o, e) {
+        if (e.pet || o.pet) return null; const on = online(room); if (o.type === 'player') return on.has(refOf(o.id).id) ? refOf(o.id).id : null;
+        return !room.autoMon && !room.ai?.on && on.has(room.dm) ? room.dm : null;
+    }
+    const OA_MS = 20000;
+    function settleOA(room, yes) {
+        const c = room.combat, q = c.oa; if (!q) return; delete c.oa; const sc = scene(room), a = ent(room, q.by), e = ent(room, q.foe), turn = currentId(room) === q.foe; if (!e?.alive || !sc.tokens[q.foe]) return; let held = false;
+        if (a?.alive && sc.tokens[q.by] && !helpless(a) && Grid.dist(body(room, sc, e), body(room, sc, a)) <= a.reach) {
+            if (yes) held = reap(room, a, e); else { (c.let = c.let || {})[q.by] = q.foe; note(room, q.by, `🤚 ${a.name} ไม่ตีฉวยโอกาส ปล่อย ${e.name} ไป`); }
+        }
+        if (!e.alive) return; if (held && turn && c.res) c.res.moved = 999;
+        if (q.again && turn) { c.res.acted = false; monsterTurn(room); return; }
+        const spent = walk(room, e, held ? q.rest.slice(0, 1) : q.rest); if (q.cnt && turn && !held) c.res.moved += spent;
+    }
+    function reap(room, o, e) {
+        const c = fight(room); (c.reacted = c.reacted || {})[o.id] = true; const hit = opportunity(room, o, e);
+        if (!e.alive || !hit || o.type !== 'player' || !Rules.hasFeat(o.obj, 'sentinel')) return false; note(room, e.id, `🛑 ${o.name} ขวางไว้ ${e.name} เดินต่อไม่ได้`); return true;
+    }
     function walk(room, e, path) {      // เดินทีละช่อง: โจมตีฉวยโอกาส กับดัก พื้นอันตราย และหยุดเมื่อเจอศัตรูใหม่
         const sc = scene(room), t = sc.tokens[e.id], c = fight(room), ox = px(t), oy = py(t); put(sc, t, t.x, t.y); let seg = [[ox, oy]], spent = 0;
         const flush = () => { if (seg.length > 1) fx(room, { k: 'move', id: e.id, path: seg }); seg = [[t.x, t.y]]; };
@@ -445,10 +481,10 @@ module.exports = function createBattle(S) {
             const [x, y] = path[i], next = { x, y, size: e.size }, now = body(room, sc, e), list = others(room, sc, e);
             const foes = list.filter(o => hostile(o, e));
             if (foes.some(o => Grid.dist(next, body(room, sc, o)) === 0)) { note(room, e.id, `❗ ${e.name} ชนกับบางอย่างที่มองไม่เห็น`, 'bad'); break; }
-            let held = false; if (c.active && !room.casual && !c.res?.disengage && !trait(e, 'nimble')) for (const o of foes) {
-                if (!o.reach || c.reacted?.[o.id] || helpless(o) || sc.tokens[o.id].hidden) continue;
-                const b = body(room, sc, o); if (Grid.dist(now, b) > o.reach || Grid.dist(next, b) <= o.reach || Grid.sealed(sc, now, b)) continue;
-                flush(); (c.reacted = c.reacted || {})[o.id] = true; const hit1 = opportunity(room, o, e); if (!e.alive) break; if (hit1 && o.type === 'player' && Rules.hasFeat(o.obj, 'sentinel')) { held = true; note(room, e.id, `🛑 ${o.name} ขวางไว้ ${e.name} เดินต่อไม่ได้`); break; }
+            let held = false; for (const o of reapers(room, sc, e, now, next, foes)) {
+                const who = chooser(room, o, e); flush();
+                if (who) { c.oa = { id: uid('o'), by: o.id, foe: e.id, who, until: Date.now() + OA_MS, rest: path.slice(i - 1), cnt: currentId(room) === e.id }; note(room, o.id, `⚡ ${o.name} มีจังหวะตีฉวยโอกาสใส่ ${e.name}`); return spent; }
+                held = reap(room, o, e); if (!e.alive || held) break;
             }
             if (!e.alive || held) break;
             spent += Grid.stepOf(sc, x, y, e.size, gait(room, sc, e)); t.x = x; t.y = y; seg.push([x, y]); touch(room); vision(room);
@@ -697,7 +733,7 @@ module.exports = function createBattle(S) {
         if (!e || e.type !== 'monster' || !e.alive || res?.acted) return false;
         res.acted = true; if (helpless(e)) { note(room, id, `💤 ${e.name} ขยับไม่ได้`); return true; }
         const targets = crew(room, sc).map(k => ent(room, 'p:' + k)).concat(others(room, sc, e).filter(x => x.pet)).filter(t => t?.alive); if (!targets.some(t => t.type === 'player')) return true;
-        return behave(room, e, res, targets);
+        const did = behave(room, e, res, targets); if (room.combat.oa?.foe === id) room.combat.oa.again = true; return did;      // มีคนกำลังเลือกว่าจะตีฉวยโอกาสไหม เลือกเสร็จแล้วค่อยทำต่อ
     }
     // เดินและโจมตีหนึ่งตา ใช้ทั้งมอนสเตอร์และผู้ช่วยของผู้เล่น
     function behave(room, e, res, targets, soft) {
@@ -708,7 +744,7 @@ module.exports = function createBattle(S) {
         // ใจเสาะ: เจ็บหนักแล้ววิ่งไปให้ไกลที่สุด
         if (e.obj.flee && room.casual) { House.fled(room, e, 99); return true; } if ((e.obj.flee || (trait(e, 'coward') && e.hp <= e.maxHp / 3)) && !room.casual) {
             const { r } = route(room, sc, e, moveLeft(room, e), false), far = [...r.stops].map(k => ({ x: k % sc.w, y: k / sc.w | 0 })).map(q => ({ ...q, d: Math.min(...targets.map(t => sc.tokens[t.id] ? Grid.dist({ ...q, size: e.size }, body(room, sc, t)) : 99)) })).sort((a, b) => b.d - a.d)[0];
-            if (far && far.d > 1) { note(room, id, `🏃 ${e.name} วิ่งหนี!`); res.moved += walk(room, e, Grid.pathTo(sc, r, far.x, far.y)); if (e.alive) House.fled(room, e, far.d); return true; }
+            if (far && far.d > 1) { note(room, id, `🏃 ${e.name} วิ่งหนี!`); res.moved += walk(room, e, Grid.pathTo(sc, r, far.x, far.y)); if (room.combat.oa) return true; if (e.alive) House.fled(room, e, far.d); return true; }
         }
         let mv = bestMove(room, e, targets); if (mv && mv.n >= Math.min(2, targets.length) && useMove(mv)) return true;
         let pick = prey();
@@ -718,7 +754,7 @@ module.exports = function createBattle(S) {
                 for (const k of r.stops) { const x = k % sc.w, y = (k - x) / sc.w, at = { x, y, size: e.size }, d = Grid.dist(at, T); if (d > Math.max(1, e.range / FT) || Grid.sealed(sc, at, T) || (d > 1 && Grid.cover(sc, at, T).total)) continue; const c = r.cost.get(k); if (!best || c < best.c) best = { c, x, y, t }; } }
             if (best) {
                 let path = Grid.pathTo(sc, r, best.x, best.y); while (path.length > 1 && (r.cost.get(path[path.length - 1][1] * sc.w + path[path.length - 1][0]) > left || !r.stops.has(path[path.length - 1][1] * sc.w + path[path.length - 1][0]))) path.pop();
-                if (path.length > 1) { res.moved += walk(room, e, path); if (home.x !== sc.tokens[id].x || home.y !== sc.tokens[id].y) note(room, id, `👣 ${e.name} เคลื่อนที่`); }
+                if (path.length > 1) { res.moved += walk(room, e, path); if (room.combat.oa) return true; if (home.x !== sc.tokens[id].x || home.y !== sc.tokens[id].y) note(room, id, `👣 ${e.name} เคลื่อนที่`); }
                 if (e.alive) pick = prey();
             }
             if (e.alive) { mv = bestMove(room, e, targets.filter(t => ent(room, t.id)?.alive)); if (mv && (!pick || mv.n >= 2 || (mv.n > 1 && multi === 1)) && useMove(mv)) return true; }
@@ -745,13 +781,17 @@ module.exports = function createBattle(S) {
         mode: info.mode, why: info.why, near: info.near, style: e.range > 10 ? 'arrow' : 'slash', dt: e.obj.dt || 'slash', stage: 'roll_hit', hit: null, dmgResult: null });
     const schedule = (room) => { for (const s of fights(room)) on(room, s.id, () => schedule1(room, s)); };
     function schedule1(room, at) {
-        const id = currentId(room), slot = room.code + ' ' + at.id; if (!room.autoMon || !id || id[0] !== 'm' || autoTimers.has(slot) || !socketsIn(room.code).length) return;
+        const id = currentId(room), slot = room.code + ' ' + at.id, oa = room.combat.oa;
+        if (oa) {       // ไม่ตอบในเวลา = ปล่อยไป การต่อสู้ไม่ค้าง
+            const key = slot + oa.id; if (autoTimers.has(key)) return; const t = setTimeout(() => { autoTimers.delete(key); if (db.rooms[room.code] === room && byId(room, at.id) && on(room, at.id, () => room.combat.oa?.id === oa.id && (settleOA(room, false), true))) broadcast(room); }, Math.max(0, oa.until - Date.now())); t.unref?.(); autoTimers.set(key, t); return;
+        }
+        if (!room.autoMon || !id || id[0] !== 'm' || autoTimers.has(slot) || !socketsIn(room.code).length) return;
         if (!crew(room, at).some(k => U(k).character.hp > 0)) return;
-        const c = room.combat, sig = `${c.round}:${c.turn}:${id}`, same = () => room.autoMon && room.combat.active && `${room.combat.round}:${room.combat.turn}:${currentId(room)}` === sig;
+        const c = room.combat, sig = `${c.round}:${c.turn}:${id}`, same = () => room.autoMon && room.combat.active && !room.combat.oa && `${room.combat.round}:${room.combat.turn}:${currentId(room)}` === sig;
         const later = (ms, fn) => { const t = setTimeout(() => { autoTimers.delete(slot); if (db.rooms[room.code] !== room) return; if (byId(room, at.id) && on(room, at.id, () => same() && (fn(), true))) broadcast(room); else schedule(room); }, ms); t.unref?.(); autoTimers.set(slot, t); };
         const finish = () => later(3400, () => advanceTurn(room, 1));
         if (c.res?.acted) return finish();
-        later(1500, () => { monsterTurn(room); finish(); });
+        later(1500, () => { monsterTurn(room); if (!room.combat.oa) finish(); });
     }
 
     // ---------------------------------------------------------------- view
@@ -775,7 +815,7 @@ module.exports = function createBattle(S) {
 
     // ---------------------------------------------------------------- actions -> error string | undefined
     const DM_ACTS = ['ATK_APPROVE', 'ATK_REJECT', 'MON_ATTACK', 'MON_AUTO', 'MAP_GEN', 'MAP_SWITCH', 'MAP_DELETE', 'MAP_PAINT', 'MAP_FOG', 'MAP_SET', 'MAP_TRAP', 'MAP_UNDO', 'MAP_SPAWN', 'MAP_GATHER', 'MAP_REDO', 'MAP_PROP', 'MAP_PROP_DEL', 'MAP_RESIZE', 'MAP_FIT', 'MAP_EDGE', 'MAP_COPY', 'MAP_IMPORT', 'PLACE', 'PLACE_MANY', 'UNPLACE', 'TOKEN_HIDE', 'SET_OPT', 'HOUSE', 'RESET_ACTION', 'REWARD_ALL', 'LEGEND', 'MAP_SEND'];
-    const ACTS = new Set([...DM_ACTS, 'LOOK', 'MOVE', 'INTERACT', 'PING', 'DASH', 'DISENGAGE', 'DODGE', 'STAND', 'HELP', 'HIDE', 'READY', 'GRAPPLE', 'LEGEND', 'LEVEL_PICK', 'BOOK', 'PATH', 'ALT', 'ZONE_END', 'PET_END', 'CAST', 'ATK_DECLARE', 'ATK_CANCEL', 'ATK_HIT', 'ATK_DMG']);
+    const ACTS = new Set([...DM_ACTS, 'LOOK', 'MOVE', 'OA', 'WALK_ON', 'INTERACT', 'PING', 'DASH', 'DISENGAGE', 'DODGE', 'STAND', 'HELP', 'HIDE', 'READY', 'GRAPPLE', 'LEGEND', 'LEVEL_PICK', 'BOOK', 'PATH', 'ALT', 'ZONE_END', 'PET_END', 'CAST', 'ATK_DECLARE', 'ATK_CANCEL', 'ATK_HIT', 'ATK_DMG']);
     // ห้องสร้างแมพ: แก้แผ่นอื่นได้โดยผู้เล่นยังอยู่แผ่นเดิม (p.scene) และย้อน/ทำซ้ำได้ทั้งพื้น ของตกแต่ง กับดัก ขนาด
     const SCENE_ACTS = new Set(['MAP_PAINT', 'MAP_UNDO', 'MAP_REDO', 'MAP_FOG', 'MAP_SET', 'MAP_TRAP', 'MAP_SPAWN', 'MAP_PROP', 'MAP_PROP_DEL', 'MAP_RESIZE', 'MAP_FIT', 'MAP_EDGE', 'PLACE', 'PLACE_MANY', 'UNPLACE', 'TOKEN_HIDE']);
     const cleanWalls = (v, w, h) => typeof v === 'string' && v.length === w * h && /^[0-9a-f]*$/.test(v) && /[^0]/.test(v) ? v : null, cleanCells = (v, w, h) => typeof v === 'string' && v.length === w * h && ![...v].some(c => !PAINT.has(c)) ? v : null;
@@ -850,11 +890,12 @@ module.exports = function createBattle(S) {
     // ใช้แรงบันดาลใจหนึ่งครั้ง
     const spark = (room, u) => { const ch = U(u.key)?.character; if (!ch?.insp) return false; ch.insp = false; sys(room, `✨ ${ch.name} ใช้แรงบันดาลใจ`, 'gold'); return true; };
     function handle(room, u, p) {
-        const t = p.type, isDM = room.dm === u.key, live = ensure(room), sc = isDM && p.scene && SCENE_ACTS.has(t) ? room.scenes.find(s => s.id === p.scene) || live : live, c = fight(room), cur = c.active ? currentId(room) : null, busy = room.action && room.action.stage !== 'done';
+        const t = p.type, isDM = room.dm === u.key, live = ensure(room), sc = isDM && p.scene && SCENE_ACTS.has(t) ? room.scenes.find(s => s.id === p.scene) || live : live, c = fight(room), cur = c.active ? currentId(room) : null, busy = !!c.oa || room.action && room.action.stage !== 'done';
+        const hold = c.oa ? `รอ ${ent(room, c.oa.by)?.name || 'อีกฝ่าย'} ตัดสินใจตีฉวยโอกาสก่อน` : 'กำลังมีการโจมตีค้างอยู่'; if (c.warn?.key === u.key && t !== 'LOOK' && t !== 'PING') delete c.warn;
         if (DM_ACTS.includes(t) && !isDM) return 'คำสั่งนี้สำหรับ DM เท่านั้น'; if (!sc.props) sc.props = [];
         const mine = 'p:' + u.key;
         const actorId = isDM ? (cur?.[0] === 'm' ? cur : null) : mine;             // ใครเป็นคนลงมือ
-        const needTurn = () => { if (isDM ? !actorId : c.active && cur !== mine) return isDM ? 'ยังไม่ถึงตาของมอนสเตอร์' : 'ยังไม่ถึงตาของคุณ'; const e = ent(room, actorId); if (!e?.alive) return 'ตัวนี้ล้มอยู่ ทำแบบนั้นไม่ได้'; if (helpless(e)) return 'ติดสถานะที่ทำให้ขยับไม่ได้'; if (busy) return 'กำลังมีการโจมตีค้างอยู่'; return null; };
+        const needTurn = () => { if (isDM ? !actorId : c.active && cur !== mine) return isDM ? 'ยังไม่ถึงตาของมอนสเตอร์' : 'ยังไม่ถึงตาของคุณ'; const e = ent(room, actorId); if (!e?.alive) return 'ตัวนี้ล้มอยู่ ทำแบบนั้นไม่ได้'; if (helpless(e)) return 'ติดสถานะที่ทำให้ขยับไม่ได้'; if (busy) return hold; return null; };
         const needAction = () => needTurn() || (c.active && c.res?.acted && !isDM ? 'ใช้แอ็กชันของเทิร์นนี้ไปแล้ว ยังเดินต่อหรือจบเทิร์นได้' : null);
         const e = actorId && ent(room, actorId); let err;
         // โจมตีด้วยอาวุธได้หลายครั้งต่อเทิร์นตามเลเวล ครั้งต่อ ๆ ไปไม่กินแอ็กชันเพิ่ม
@@ -862,16 +903,20 @@ module.exports = function createBattle(S) {
 
         switch (t) {
             // ---------- movement & exploration
+            case 'OA': { const q = c.oa; if (!q || (p.id && p.id !== q.id)) return 'ผ่านจังหวะนั้นไปแล้ว'; if (q.who !== u.key && !isDM) return 'ไม่ใช่จังหวะของคุณ'; settleOA(room, !!p.yes); return; }
+            case 'WALK_ON': if (!isDM && !room.ai?.on) return 'รอ DM ให้เดินต่อ'; walkOn(room); return;
             case 'MOVE': {
                 const id = isDM ? String(p.id || actorId || '') : mine, m = ent(room, id); if (!m || !sc.tokens[id]) return 'ไม่พบตัวละครบนแมพ';
-                if (busy) return 'กำลังมีการโจมตีค้างอยู่'; if (!m.alive) return 'ตัวนี้ล้มอยู่ เดินไม่ได้';
+                if (busy) return hold; if (!m.alive) return 'ตัวนี้ล้มอยู่ เดินไม่ได้';
                 if (!isDM && c.active && !room.casual && cur !== id) return 'ยังไม่ถึงตาของคุณ'; if (!isDM && !c.active && room.lockMove) return 'DM ล็อกการเดินไว้ชั่วคราว';
                 if (room.casual) return !isDM && !speedSquares(m) ? 'ติดสถานะที่ทำให้เดินไม่ได้' : stroll(room, m, p.x, p.y, !isDM);
-                const counted = c.active && cur === id, max = counted ? moveLeft(room, m) : FAR; if (!isDM && !speedSquares(m)) return 'ติดสถานะที่ทำให้เดินไม่ได้';
-                if (max <= 0) return 'เดินครบระยะของเทิร์นนี้แล้ว';
+                const counted = c.active && cur === id, tk = !isDM && paced(room), max = counted ? moveLeft(room, m) : tk ? trekLeft(room, m) : FAR; if (!isDM && !speedSquares(m)) return 'ติดสถานะที่ทำให้เดินไม่ได้';
+                if (max <= 0) return tk ? 'เดินครบช่วงนี้แล้ว รอ DM ให้เดินต่อ' : 'เดินครบระยะของเทิร์นนี้แล้ว';
                 const x = int(p.x, 0, sc.w - 1, 0), y = int(p.y, 0, sc.h - 1, 0), { m: mp, r } = route(room, sc, m, max, !isDM), k = y * sc.w + x;
-                if (!r.stops.has(k)) return counted && Grid.canStand(mp, x, y, m.size) ? `ไกลเกินไป เดินได้อีก ${max * FT} ฟุต` : 'เดินไปช่องนั้นไม่ได้';
-                const spent = walk(room, m, Grid.pathTo(mp, r, x, y)); if (counted) c.res.moved += spent; return;
+                if (!r.stops.has(k)) return (counted || tk) && Grid.canStand(mp, x, y, m.size) ? `ไกลเกินไป เดินได้อีก ${max * FT} ฟุต` : 'เดินไปช่องนั้นไม่ได้';
+                const path = Grid.pathTo(mp, r, x, y); if (!isDM && counted && !p.sure) { const who = risk(room, m, path); if (who.length) { c.warn = { key: u.key, x, y, who: who.map(k => publicName(room, k)) }; return; } }
+                const spent = walk(room, m, path); if (counted) c.res.moved += spent;
+                if (tk && !fight(room).active) { (room.trek = room.trek || {})[u.key] = (room.trek[u.key] || 0) + spent; if (room.ai?.on) { const on = online(room), l = Object.entries(trek(room) || {}).filter(([k]) => on.has(k)); if (l.length && l.every(([, n]) => n <= 0)) walkOn(room, true); } } return;
             }
             case 'INTERACT': {
                 if (!isDM && room.askUse !== false) return 'บอก DM ก่อนว่าจะทำอะไรกับสิ่งนี้';
@@ -917,7 +962,7 @@ module.exports = function createBattle(S) {
                 spendStrike(e, c.res); const what = { hold: 'จับล็อก', trip: 'ผลักให้ล้ม', push: 'ผลักออกไป' }[how]; sys(room, `🤼 ${e.name} ${what} ${b.name}: ทอย ${stat} ได้ ${sv.total} ต้องได้ ${dc} ${sv.ok ? 'ดิ้นหลุด' : 'สำเร็จ'}`, sv.ok ? 'info' : 'gold');
                 if (!sv.ok) { if (how === 'push') shove(room, b, spot(room, e), 1); else { const st = how === 'hold' ? 'ถูกจับ (Grappled)' : 'ล้มลง (Prone)'; if (addStatus(b, st, 0) === false) sys(room, `🛡️ ${b.name} ไม่ติด ${st}`); else if (how === 'hold') (b.obj.esc = b.obj.esc || {})[st] = { stat, dc }; fx(room, { k: 'buff', id: b.id, ...spot(room, b), text: what }); } } return;
             }
-            case 'LEGEND': if (!c.active) return 'ใช้ระหว่างต่อสู้เท่านั้น'; if (busy) return 'กำลังมีการโจมตีค้างอยู่'; return legend(room, p.id) ? undefined : 'ยังใช้ท่าบอสไม่ได้ ไม่มีใครอยู่ในระยะหรือใช้ครบแล้ว';
+            case 'LEGEND': if (!c.active) return 'ใช้ระหว่างต่อสู้เท่านั้น'; if (busy) return hold; return legend(room, p.id) ? undefined : 'ยังใช้ท่าบอสไม่ได้ ไม่มีใครอยู่ในระยะหรือใช้ครบแล้ว';
             case 'BOOK': {      // ตำราเวท: เรียนหรือลืมคาถา ทำได้ตอนไม่ได้สู้
                 const ch = U(u.key)?.character; if (isDM || !ch) return 'ให้ผู้เล่นเลือกเอง'; if (c.active) return 'เปิดตำราตอนสู้ไม่ได้'; const has1 = (ch.book || []).includes(p.id); if (p.on === false) { ch.book = (ch.book || []).filter(k => k !== p.id); ch.armed = (ch.armed || []).filter(k => k !== p.id); return; }
                 const sp = S.spellsOf(U(room.dm)).find(q => q.id === p.id), lv = levelFromXp(ch.xp || 0); if (!sp || has1) return sp ? 'เรียนไว้แล้ว' : 'ไม่พบคาถานี้'; const no = Spells.cantLearn(ch, sp, lv); if (no) return no; const max = Spells.bookSize(ch, lv); if ((ch.book || []).length >= max) return `ตอนนี้จำได้ ${max} บท ลืมสักบทก่อน`; ch.book = [...(ch.book || []), sp.id]; return;
@@ -946,11 +991,11 @@ module.exports = function createBattle(S) {
             case 'ATK_REJECT': if (!room.action) return 'ไม่มีการโจมตี'; unspend(room, room.action); room.action = null; sys(room, '✋ DM ยกเลิกการโจมตีนี้ เลือกใหม่ได้', 'bad'); return;
             case 'ATK_CANCEL': { const a = room.action; if (!a) return; if (!isDM && !(a.actor.id === u.key && a.stage === 'pending')) return 'ยกเลิกตอนนี้ไม่ได้'; if (a.stage !== 'done') unspend(room, a); room.action = null; return; }
             case 'MON_ATTACK': {
-                const m = ent(room, 'm:' + p.monsterId); if (!m?.alive) return 'ไม่พบมอนสเตอร์'; if (busy) return 'กำลังมีการโจมตีค้างอยู่';
+                const m = ent(room, 'm:' + p.monsterId); if (!m?.alive) return 'ไม่พบมอนสเตอร์'; if (busy) return hold;
                 const b = ent(room, 'p:' + p.target); if (!b || !crew(room, sc).includes(b.key)) return 'เลือกผู้เล่นที่จะโจมตี'; const info = attackInfo(room, m, b, m.range); if (info.err) return info.err;
                 room.action = monsterAction(m, b, info, p); if (c.res) c.res.acted = true; rollHit(room, u); return;
             }
-            case 'MON_AUTO': if (busy) return 'กำลังมีการโจมตีค้างอยู่'; if (!monsterTurn(room)) return cur?.[0] === 'm' ? 'มอนสเตอร์ตัวนี้ลงมือไปแล้ว' : 'ยังไม่ถึงตาของมอนสเตอร์'; return;
+            case 'MON_AUTO': if (busy) return hold; if (!monsterTurn(room)) return cur?.[0] === 'm' ? 'มอนสเตอร์ตัวนี้ลงมือไปแล้ว' : 'ยังไม่ถึงตาของมอนสเตอร์'; return;
             case 'ATK_HIT': case 'ATK_DMG': {
                 const a = room.action; if (!a) return 'ไม่มีการโจมตี'; if (!(a.actor.type === 'player' ? a.actor.id === u.key : isDM)) return 'ยังไม่ถึงตาของคุณ';
                 if (a.stage !== (t === 'ATK_HIT' ? 'roll_hit' : 'roll_dmg')) return 'ยังทอยตอนนี้ไม่ได้'; if (t === 'ATK_HIT' && p.insp && spark(room, u)) a.mode = a.mode === 'DIS' ? 'NORMAL' : 'ADV'; (t === 'ATK_HIT' ? rollHit : rollDmg)(room, u); return;
@@ -963,7 +1008,7 @@ module.exports = function createBattle(S) {
                 if (sp.kind === 'attack' && !c.active) return 'ต้องเริ่มการต่อสู้ก่อน'; if (!isDM && p.target && !seenByParty(room, String(p.target))) return 'มองไม่เห็นเป้าหมาย'; if (p.target && !sc.tokens[String(p.target)] && homeOf(room, String(p.target))) return 'อยู่คนละแมพกัน';
                 if (room.action?.stage === 'done') room.action = null; const er = cast(room, u, e, sp, { ...p, target: p.target ? String(p.target) : null }); return er || undefined;
             }
-            case 'RESET_ACTION': if (!c.active || !c.res) return 'ยังไม่ได้เริ่มการต่อสู้'; c.res = { moved: 0, dash: 0, disengage: false, acted: false, death: false, left: 0 }; room.action = null; sys(room, `🔁 DM ให้ ${publicName(room, cur)} ลงมือได้อีกครั้ง`, 'gold'); return;
+            case 'RESET_ACTION': if (!c.active || !c.res) return 'ยังไม่ได้เริ่มการต่อสู้'; c.res = { moved: 0, dash: 0, disengage: false, acted: false, death: false, left: 0 }; room.action = null; settleOA(room, false); sys(room, `🔁 DM ให้ ${publicName(room, cur)} ลงมือได้อีกครั้ง`, 'gold'); return;
 
             // ---------- DM: tokens
             case 'PLACE': return putAt(room, sc, String(p.id || ''), p.x, p.y, p.free ?? !!room.casual) ? undefined : 'ไม่พบตัวละคร';
@@ -1027,7 +1072,7 @@ module.exports = function createBattle(S) {
             case 'MAP_TRAP': { const x = int(p.x, 0, sc.w - 1, 0), y = int(p.y, 0, sc.h - 1, 0), ex = sc.traps.find(q => q.x === x && q.y === y); if (ex) { snap(sc); sc.traps = sc.traps.filter(q => q !== ex); return; } if (!Grid.walkable(sc, x, y)) return 'วางกับดักได้เฉพาะช่องที่เดินผ่านได้'; if (sc.traps.length >= 60) return 'กับดักเยอะเกินไป'; snap(sc); sc.traps.push({ x, y, dmg: validExpr(p.dmg) || '2d6', dc: int(p.dc, 1, 30, 13), found: false }); return; }
             case 'MAP_SPAWN': snap(sc); sc.spawn = { x: int(p.x, 0, sc.w - 1, 0), y: int(p.y, 0, sc.h - 1, 0) }; return;
             case 'MAP_GATHER': if (sc.id !== room.sceneId || split(room)) { go(room, sc.id); sys(room, `🗺️ ปาร์ตี้มารวมกันที่ "${sc.name}"`, 'gold'); } for (const k of room.members) delete sc.tokens['p:' + k]; for (const k of room.members) place(room, sc, 'p:' + k, p.x !== undefined ? { x: +p.x, y: +p.y } : sc.spawn); return;
-            case 'SET_OPT': if (!['autoRules', 'autoMon', 'lockMove', 'casual', 'askUse'].includes(p.k)) return 'คำสั่งไม่ถูกต้อง'; if (p.k === 'casual' && !!p.v !== !!room.casual) { if (!p.v) snapAll(room); sys(room, p.v ? '🎲 DM เปลี่ยนเป็นโหมดสบาย ๆ เดินได้อิสระ' : '📐 DM เปลี่ยนเป็นโหมดจริงจัง เดินตามช่องและคิดระยะ', 'gold'); } room[p.k] = !!p.v; return;
+            case 'SET_OPT': if (!['autoRules', 'autoMon', 'lockMove', 'casual', 'askUse', 'npcAuto', 'roam', 'askAny'].includes(p.k)) return 'คำสั่งไม่ถูกต้อง'; if (p.k === 'casual' && !!p.v !== !!room.casual) { if (!p.v) snapAll(room); sys(room, p.v ? '🎲 DM เปลี่ยนเป็นโหมดสบาย ๆ เดินได้อิสระ' : '📐 DM เปลี่ยนเป็นโหมดจริงจัง เดินตามช่องและคิดระยะ', 'gold'); room.trek = {}; } if (p.k === 'roam' && !!p.v !== !!room.roam) { room.trek = {}; if (!room.casual) sys(room, p.v ? '🚶 DM เปิดให้เดินอิสระนอกการต่อสู้' : '🚶 เดินได้ทีละช่วง แล้วรอ DM เล่าต่อ', 'info'); } room[p.k] = !!p.v; return;
             case 'REWARD_ALL': {
                 const dead = room.monsters.filter(m => m.down), who = room.members.filter(k => U(k)?.character); if (!dead.length) return 'ยังไม่มีศัตรูที่ถูกปราบ'; if (!who.length) return 'ไม่มีผู้เล่นรับรางวัล';
                 const gold = dead.reduce((a, m) => a + m.gold, 0), xp = dead.reduce((a, m) => a + m.xp, 0), ge = Math.floor(gold / who.length), xe = Math.floor(xp / who.length), lines = [`💰 ${gold} G · ⭐ ${xp} XP (คนละ ${ge} G, ${xe} XP)`]; let n = 0;
@@ -1048,7 +1093,7 @@ module.exports = function createBattle(S) {
     // พาทั้งปาร์ตี้ไปแมพเดียวกัน
     function go(room, id) { endAll(room, id); room.sceneId = id; room.at = {}; if (focus.has(room)) focus.set(room, id); S.onGo?.(room); touch(room); ensure(room); }
     // คำสั่งนี้เกิดที่แมพไหน: ผู้เล่น = แมพที่ตัวเองยืน · DM = แมพที่กำลังดู เว้นแต่เรื่องของการต่อสู้และคำขอที่ผูกกับแมพอื่น
-    const FIGHT_ACTS = new Set(['ATK_APPROVE', 'ATK_REJECT', 'ATK_CANCEL', 'ATK_HIT', 'ATK_DMG', 'MON_ATTACK', 'MON_AUTO', 'LEGEND', 'RESET_ACTION', 'CAST', 'DASH', 'DISENGAGE', 'DODGE', 'STAND', 'HIDE', 'READY', 'GRAPPLE', 'COMBAT_NEXT', 'COMBAT_PREV', 'COMBAT_END', 'END_TURN', 'SET_INIT']);
+    const FIGHT_ACTS = new Set(['ATK_APPROVE', 'ATK_REJECT', 'ATK_CANCEL', 'ATK_HIT', 'ATK_DMG', 'OA', 'MON_ATTACK', 'MON_AUTO', 'LEGEND', 'RESET_ACTION', 'CAST', 'DASH', 'DISENGAGE', 'DODGE', 'STAND', 'HIDE', 'READY', 'GRAPPLE', 'COMBAT_NEXT', 'COMBAT_PREV', 'COMBAT_END', 'END_TURN', 'SET_INIT']);
     function focusFor(room, key, p, look) {
         if (room.dm !== key) return whereIs(room, key); if (FIGHT_ACTS.has(p.type)) { const f = fights(room), here = byId(room, look) ? look : room.sceneId, id = [p.fight, here].find(x => f.some(s => s.id === x)) || (f.length === 1 && f[0].id); if (id) return id; }      // ศึกที่ระบุมา ศึกบนแมพที่ดูอยู่ หรือศึกเดียวที่มี
         if (p.type === 'RULE' || p.type === 'OUTCOME') { const a = (room.asks || []).find(x => x.id === p.id); if (a) return whereIs(room, a.key); } if (byId(room, p.scene)) return p.scene;
@@ -1068,5 +1113,5 @@ module.exports = function createBattle(S) {
 
     const House = require('./house.js')({ rand, mod, rollExpr, sys, addLog, levelFromXp, U, ent, crew, scene, others, body, hostile, helpless, addStatus, savingThrow, opportunity, hurt, spot, fx, shove, weaponProfile, publicName, victory });
     const canStandAt = (room, e, x, y) => { const sc = scene(room); return Grid.canStand(sc, x, y, e.size, cellsOf(room, sc, others(room, sc, e))); };
-    return { House, thing, operate, hooks, cleanGift, gift, touchable, giveItem: (ch, name) => addToInv(ch, { name, icon: 'swap-bag', type: 'misc' }, 1), on, whereIs, crew, split, occupied, homeOf, fightScene, fight, fights, fightOf, endAll, hydrate, focusFor, moveTo, endFight, mainScene, MAX_SCENES, populate, hurt, heal, shove, d20, currentId, saveBonus, savingThrow, legend, spark, passive, hostile, gear, guardOf, endConc, dropStatus, note, make: makeScene, go, takeMonsterTurn: monsterTurn, vision, canStandAt, ACTS, handle, ensure, scene, view, touch, takeFx, filterFx, seenByParty, publicName, turnStart, turnEnd, combatEnd, inCombat, encounter, elsewhere, joiners, outOfFight, schedule, cleanSpell, quit, victory, unspend, place, put, putAt, zonesOf, endZone, unsummon, petsOf, side, moment, levelUp, fx, ent, spot, addStatus };
+    return { trek, House, thing, operate, hooks, cleanGift, gift, touchable, giveItem: (ch, name) => addToInv(ch, { name, icon: 'swap-bag', type: 'misc' }, 1), on, whereIs, crew, split, occupied, homeOf, fightScene, fight, fights, fightOf, endAll, hydrate, focusFor, moveTo, endFight, mainScene, MAX_SCENES, populate, hurt, heal, shove, d20, currentId, saveBonus, savingThrow, legend, spark, passive, hostile, gear, guardOf, endConc, dropStatus, note, make: makeScene, go, takeMonsterTurn: monsterTurn, vision, canStandAt, ACTS, handle, ensure, scene, view, touch, takeFx, filterFx, seenByParty, publicName, turnStart, turnEnd, combatEnd, inCombat, encounter, elsewhere, joiners, outOfFight, schedule, cleanSpell, quit, victory, unspend, place, put, putAt, zonesOf, endZone, unsummon, petsOf, side, moment, levelUp, fx, ent, spot, addStatus };
 };

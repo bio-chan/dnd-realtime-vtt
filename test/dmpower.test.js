@@ -22,7 +22,8 @@ const hero = (name, classKey) => ({ name, classKey, raceKey: 'human', charClass:
 
   const no = async (p, type, d, re) => { const r = await p.call('act', { type, ...d }); assert(r.error && re.test(r.error), `${type} ควรถูกปฏิเสธ ได้ ${JSON.stringify(r).slice(0, 120)}`); };
   const bag = (k, name) => of(dm, k).inventory.find(i => i.name === name), mine = (p, k) => p.room.asks.find(x => x.key === k);
-  await dm.ok('SET_OPT', { k: 'casual', v: true }); await dm.ok('PLACE', { id: A, x: 5, y: 6 }); await dm.ok('PLACE', { id: B, x: 5, y: 9 });
+  await dm.ok('SET_OPT', { k: 'casual', v: true }); await dm.ok('MAP_PAINT', { cells: Array.from({ length: 120 }, (_, i) => [2 + i % 12, 4 + Math.floor(i / 12)]), t: '.' });   // แมพสุ่ม: ปูพื้นก่อน ไม่งั้นอาจยืนในกำแพง
+  await dm.ok('PLACE', { id: A, x: 5, y: 6 }); await dm.ok('PLACE', { id: B, x: 5, y: 9 });
 
   // ---- แจกของ
   const gold = of(dm, 'aaa').gold; await no(a, 'HAND', { keys: ['aaa'], gold: 999 }, /DM/); await no(dm, 'HAND', { keys: [], gold: 5 }, /เลือกคน/); await no(dm, 'HAND', { keys: ['aaa'] }, /เลือกของ/);
