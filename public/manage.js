@@ -1,15 +1,24 @@
 // DM จัดการผู้เล่นทีละคน: ค่าพลัง สกิล สถานะ ของ และผู้ช่วย กดแล้วเปลี่ยนทันที ย้อนได้ทุกอย่าง
 const Manage = (() => {
-  const TABS = [['hp', 'เลือดและค่าพลัง'], ['skill', 'สกิล'], ['cond', 'สถานะ'], ['item', 'ของ'], ['pet', 'ผู้ช่วย']];
+  const TABS = [['sheet', 'แผ่นตัวละคร'], ['hp', 'เลือดและค่าพลัง'], ['skill', 'สกิล'], ['cond', 'สถานะ'], ['item', 'ของ'], ['pet', 'ผู้ช่วย']];
   const ITEM = () => ({ name: '', type: 'misc', n: '', desc: '', icon: 'swap-bag' }), TYPES = [['misc', 'ของทั่วไป'], ['weapon', 'อาวุธ'], ['armor', 'เกราะ'], ['shield', 'โล่'], ['consumable', 'กินหรือใช้']];
   const NUM = { weapon: ['ดาเมจ', 'เช่น 1d8'], armor: ['AC เพิ่ม', 'เช่น 2'], shield: ['AC เพิ่ม', 'เช่น 2'], consumable: ['ฟื้น HP', 'เช่น 2d4+2'] };
-  const M = () => UI.mg ??= { key: '', tab: 'hp', q: '', iq: '', pq: '', st: '', rounds: 0, card: null, it: null };
+  const M = () => UI.mg ??= { key: '', tab: 'sheet', q: '', iq: '', pq: '', st: '', rounds: 0, card: null, it: null };
   const hero = () => ROOM.party.find(p => p.key === M().key) || ROOM.party[0];
   const go = (t, d, ok) => act(t, { key: hero().key, ...d }, ok);
   const step = (k, n) => `<button class="btn" data-do="mgadd:${k}/${n}">${n > 0 ? '+' : '−'}${Math.abs(n)}</button>`;
   // ค่าหนึ่งบรรทัด: ลด พิมพ์ตัวเลขตรง ๆ เพิ่ม
   const row = (k, name, v, max, down, up, end = '') => `<div class="mg-row"><b>${name}</b><span class="mg-num">${down.map(n => step(k, n)).join('')}<input class="num" type="number" id="mg-${k}" data-mg="${k}" value="${v}" aria-label="${name}">${max === '' ? '' : `<i>/ ${max}</i>`}${up.map(n => step(k, n)).join('')}</span>${end}</div>`;
 
+  // แผ่นตัวละครแบบ D&D: ซ้ายคือคนนี้ทั้งแผ่น ขวาคือทั้งทีมเทียบกัน แล้วตามด้วยท่าและของของคนนี้
+  function sheetTab(p) {
+    const c = p.char, can = Spells.allOf(c, ROOM.spells).filter(s => !(c.off || []).includes(s.id) && ((s.lvl || 1) <= c.level || (c.early || []).includes(s.id))), bag = c.inventory || [];
+    const line = (name, x, end) => `<tr>${name}<td>${x.hp}/${x.maxHp}</td><td>${x.ac}</td>${end}</tr>`, pals = ROOM.monsters.filter(m => !m.down && (m.owner || m.ally && ROOM.combat.active && ROOM.combat.order.some(o => o.type !== 'player' && o.id === m.id)));
+    const team = ROOM.party.map(x => { const k = x.char; return line(`<th><button class="link" data-do="mgwho:${h(x.key)}">${h(k.name)}</button></th>`, k, `<td>${k.level}</td><td>${fmt(Rules.initBonus(k, k.level))}</td><td>${10 + Rules.skillBonus(k, 'perception', k.level).n}</td>`); }).join('');
+    return [heroBoard(c, { full: true, key: p.key }), `<h3>ทั้งทีม</h3><table class="mg-team"><thead><tr><th>ชื่อ</th><th>HP</th><th>AC</th><th>เลเวล</th><th>เริ่มสู้</th><th>สังเกต</th></tr></thead><tbody>${team}${pals.map(m => line(`<th>${h(m.name)}</th>`, m, `<td></td><td>${fmt(m.initMod || 0)}</td><td></td>`)).join('')}</tbody></table>
+      <h3>ท่าที่ใช้ได้ตอนนี้ ${can.length} ท่า</h3><ul class="rows">${can.map(s => `<li>${ic(s.icon)}<div><b>${h(s.n)}</b><small>${h(cardMeta(s))}${s.cost ? `, ${s.cost} SP` : ''}</small></div></li>`).join('')}</ul>
+      <h3>ในกระเป๋า ${bag.length} อย่าง</h3><p>${bag.map(i => h(i.name) + (i.qty > 1 ? ` x${i.qty}` : '')).join(', ') || 'ยังไม่มีของ'}</p>`];
+  }
   function hpTab(p) {
     const c = p.char, full = (k) => `<button class="btn" data-do="mgfull:${k}">เต็ม</button>`;
     return [`${row('hp', 'HP', c.hp, c.maxHp, [-5, -1], [1, 5], full('hp'))}${row('sp', 'SP', c.sp, c.maxSp, [-5, -1], [1, 5], full('sp'))}${row('thp', 'HP ชั่วคราว', c.thp || 0, '', [-5], [5])}
@@ -79,7 +88,7 @@ const Manage = (() => {
 
   function panel() {
     const s = M(), p = hero(); if (!p) return `<div class="panel kit"><header><b>จัดการผู้เล่น</b><button class="btn-ic" data-do="kitoff" aria-label="ปิด">${ui('x')}</button></header><p class="hint mg-none">ยังไม่มีผู้เล่นในห้อง ส่งรหัสห้องให้เพื่อนก่อน</p></div>`;
-    s.key = p.key; const [l, r, f = ''] = ({ hp: hpTab, skill: skillTab, cond: condTab, item: itemTab, pet: petTab })[s.tab](p);
+    s.key = p.key; const [l, r, f = ''] = ({ sheet: sheetTab, hp: hpTab, skill: skillTab, cond: condTab, item: itemTab, pet: petTab })[s.tab](p);
     return `<div class="panel kit mg"><header><div class="row gap8 wrap">${ROOM.party.map(x => Kit.pk(x.key === p.key, 'mgwho:' + x.key, `${face(x)}${h(x.char.name)}`)).join('')}</div>${seg('mg.tab', TABS)}<button class="btn-ic" data-do="kitoff" aria-label="ปิด">${ui('x')}</button></header><div class="cols"><section data-scroll="mgl-${s.tab}">${l}</section><section data-scroll="mgr-${s.tab}">${r}</section></div>${f ? `<footer>${f}</footer>` : ''}</div>`;
   }
 

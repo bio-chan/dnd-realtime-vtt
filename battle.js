@@ -508,7 +508,7 @@ module.exports = function createBattle(S) {
 
     // ---------------------------------------------------------------- attack rules
     function weaponProfile(e, name) {
-        const ch = e.obj, prof = 2 + Math.floor((levelFromXp(ch.xp) - 1) / 4), w = e.weapon && (!name || name === e.weapon.name) ? e.weapon : null, range = w ? Spells.weaponRange(w) : 5;
+        const ch = e.obj, prof = Rules.profOf(levelFromXp(ch.xp)), w = e.weapon && (!name || name === e.weapon.name) ? e.weapon : null, range = w ? Spells.weaponRange(w) : 5;
         const ab = range > 10 ? mod(ch.stats.DEX) : Math.max(mod(ch.stats.STR), mod(ch.stats.DEX));
         const plus = ab + (w?.hit || 0) + (Rules.hasFeat(ch, 'savage') ? 2 : 0) + (has(e, /Raging/) ? 2 : 0), base = w?.damage || (ch.classKey === 'monk' ? '1d6' : '1d4');
         return { using: w ? w.name : 'มือเปล่า', bonus: prof + ab + (w?.hit || 0), base, ab: plus, dmg: base + signed(plus), range, style: w ? Spells.weaponFx(w) : 'slash', dt: Rules.typeOfWeapon(w), xd: w?.xd || '', xt: w?.xt || '' };
@@ -516,7 +516,7 @@ module.exports = function createBattle(S) {
     const castStat = (ch) => { const c = CLASSES.find(x => x.k === ch.classKey); return c?.cast || (c && c.k !== 'custom' ? c.main : ['INT', 'WIS', 'CHA'].sort((a, b) => ch.stats[b] - ch.stats[a])[0]); };
     function castProfile(e) {
         if (e.type === 'monster') return { bonus: e.obj.atk || 0, dc: e.obj.dc || 8 + (e.obj.atk || 0), ab: 0, lvl: 20 };
-        const ch = e.obj, lvl = levelFromXp(ch.xp), prof = 2 + Math.floor((lvl - 1) / 4), ab = mod(ch.stats[castStat(ch)]);
+        const ch = e.obj, lvl = levelFromXp(ch.xp), prof = Rules.profOf(lvl), ab = mod(ch.stats[castStat(ch)]);
         return { bonus: prof + ab, dc: 8 + prof + ab, ab, lvl };
     }
     // who = คนที่ทอย ใช้คิดสถานะที่บวกลบทุกการทอย: ได้รับพร ถูกสาป เหนื่อยล้า และโชคของฮาล์ฟลิ่ง
@@ -939,7 +939,7 @@ module.exports = function createBattle(S) {
                 openChest(room, sc, me, x, y, set); return;
             }
             case 'PING': fx(room, { k: 'ping', x: int(p.x, 0, sc.w - 1, 0), y: int(p.y, 0, sc.h - 1, 0), who: isDM ? 'DM' : displayName(u.key), tone: isDM ? 'gold' : '' }); return;
-            case 'DASH': if (!c.active) return 'ใช้ระหว่างต่อสู้เท่านั้น'; if ((err = needAction())) return err; c.res.acted = true; c.res.dash += e.obj.raceKey === 'tabaxi' ? 2 : 1; if (e.obj.raceKey === 'orc') e.obj.thp = Math.max(e.obj.thp || 0, 2 + Math.floor((lvOf(e) - 1) / 4)); note(room, actorId, `💨 ${e.name} พุ่งตัว เดินได้เพิ่ม`); return;
+            case 'DASH': if (!c.active) return 'ใช้ระหว่างต่อสู้เท่านั้น'; if ((err = needAction())) return err; c.res.acted = true; c.res.dash += e.obj.raceKey === 'tabaxi' ? 2 : 1; if (e.obj.raceKey === 'orc') e.obj.thp = Math.max(e.obj.thp || 0, Rules.profOf(lvOf(e))); note(room, actorId, `💨 ${e.name} พุ่งตัว เดินได้เพิ่ม`); return;
             case 'DISENGAGE': if (!c.active) return 'ใช้ระหว่างต่อสู้เท่านั้น'; if ((err = needAction())) return err; c.res.acted = true; c.res.disengage = true; note(room, actorId, `↩️ ${e.name} ถอยฉาก เดินหนีโดยไม่โดนฉวยโอกาส`); return;
             case 'DODGE': if (!c.active) return 'ใช้ระหว่างต่อสู้เท่านั้น'; if ((err = needAction())) return err; c.res.acted = true; (c.dodge = c.dodge || {})[actorId] = true; note(room, actorId, `🌀 ${e.name} ตั้งท่าหลบ การโจมตีใส่จะเสียเปรียบ`); { const pt = spot(room, e); if (pt) fx(room, { k: 'buff', id: actorId, ...pt, text: 'ตั้งท่าหลบ' }); } return;
             case 'STAND': { if ((err = needTurn())) return err; const half = Math.floor(pace(room, e) / 2); if (c.active && moveLeft(room, e) < half) return 'ระยะเดินเหลือไม่พอจะลุก'; dropStatus(e.obj, /Prone/); if (c.active) c.res.moved += half; return; }
@@ -958,7 +958,7 @@ module.exports = function createBattle(S) {
             case 'GRAPPLE': {      // จับล็อก ผลักล้ม หรือผลักออก: เป้าหมายเลือกทอย STR หรือ DEX ที่ดีกว่า (SRD)
                 if (!c.active) return 'ใช้ระหว่างต่อสู้เท่านั้น'; if ((err = needStrike())) return err; const b = ent(room, String(p.target || '')); if (!b?.alive || !hostile(b, e)) return 'เลือกศัตรู';
                 const A = body(room, sc, e), B = body(room, sc, b); if (!room.casual && (!A || !B || Grid.dist(A, B) > 1)) return 'ต้องยืนติดกันก่อน'; if (b.size > e.size + 1) return 'ตัวใหญ่เกินไป'; if (!isDM) closeIn(room, e, b);
-                const dc = isDM ? 8 + (e.obj.atk || 0) : 8 + mod(e.obj.stats.STR) + 2 + Math.floor((lvOf(e) - 1) / 4), stat = saveBonus(b, 'DEX') > saveBonus(b, 'STR') ? 'DEX' : 'STR', sv = savingThrow(b, stat, dc, { room }), how = ['hold', 'trip', 'push'].includes(p.how) ? p.how : 'hold';
+                const dc = isDM ? 8 + (e.obj.atk || 0) : 8 + mod(e.obj.stats.STR) + Rules.profOf(lvOf(e)), stat = saveBonus(b, 'DEX') > saveBonus(b, 'STR') ? 'DEX' : 'STR', sv = savingThrow(b, stat, dc, { room }), how = ['hold', 'trip', 'push'].includes(p.how) ? p.how : 'hold';
                 spendStrike(e, c.res); const what = { hold: 'จับล็อก', trip: 'ผลักให้ล้ม', push: 'ผลักออกไป' }[how]; sys(room, `🤼 ${e.name} ${what} ${b.name}: ทอย ${stat} ได้ ${sv.total} ต้องได้ ${dc} ${sv.ok ? 'ดิ้นหลุด' : 'สำเร็จ'}`, sv.ok ? 'info' : 'gold');
                 if (!sv.ok) { if (how === 'push') shove(room, b, spot(room, e), 1); else { const st = how === 'hold' ? 'ถูกจับ (Grappled)' : 'ล้มลง (Prone)'; if (addStatus(b, st, 0) === false) sys(room, `🛡️ ${b.name} ไม่ติด ${st}`); else if (how === 'hold') (b.obj.esc = b.obj.esc || {})[st] = { stat, dc }; fx(room, { k: 'buff', id: b.id, ...spot(room, b), text: what }); } } return;
             }

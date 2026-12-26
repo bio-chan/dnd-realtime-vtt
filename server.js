@@ -271,7 +271,7 @@ function charView(c, full) {
         skills: c.skills, ultimate: c.ultimate, background: c.background, pros: c.pros, cons: c.cons,
         stats: c.stats, statsBase: c.statsBase, baseAc: c.ac, ac: effectiveAC(c), speed: c.speed,
         hp: c.hp, maxHp: c.maxHp, sp: c.sp, maxSp: c.maxSp,
-        xp: c.xp || 0, level: lvl, nextXp: XP_TABLE[lvl] ?? null, prof: 2 + Math.floor((lvl - 1) / 4),
+        xp: c.xp || 0, level: lvl, nextXp: XP_TABLE[lvl] ?? null, prof: Rules.profOf(lvl),
         statuses: c.statuses, timers: c.timers, deathSaves: c.deathSaves,
         weapon: find('weapon'), armor: find('armor'), shield: find('shield'),
         armed: c.armed || [], book: c.book || [], off: c.off || [], early: c.early || [], path: c.path || null, alt: c.alt || null, echo: Object.keys(c.echo || {}), effs: Object.fromEntries(Object.entries(c.eff || {}).filter(([s]) => c.statuses.includes(s)).map(([s, m]) => [s, Rules.modText(m)])), feats: c.feats || [], insp: !!c.insp, thp: c.thp || 0, conc: c.conc?.n || null, hd: c.hd ?? lvl, skillsOn: Rules.skillsOf(c), attacks: Rules.attacks(c, lvl), resist: Battle.guardOf({ type: 'player', obj: c, statuses: c.statuses }).res,
@@ -447,7 +447,7 @@ function leaveHere(room, type, id) {
 }
 function rollInitPlayer(room, k, surprised) {
     const ch = U(k)?.character, lvl = levelFromXp(ch?.xp || 0), alert = Rules.hasFeat(ch, 'alert'), slow = surprised && !alert, r = slow ? Math.min(rand(20), rand(20)) : rand(20);
-    const v = r + mod(ch?.stats?.DEX) + (alert ? 5 : 0) + (ch?.raceKey === 'harengon' ? Rules.profOf(lvl) : 0) - 2 * Rules.exhaustion(ch?.statuses);
+    const v = r + Rules.initBonus(ch, lvl);
     room.init[k] = v; return { r, v };
 }
 function rollInitMonster(m, surprised) { const r = surprised ? Math.min(rand(20), rand(20)) : rand(20); m.initiative = r + (m.initMod || 0); return { r, v: m.initiative }; }

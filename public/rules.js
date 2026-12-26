@@ -60,6 +60,8 @@
     if (ch?.raceKey === 'halfelf') for (const k of ['persuade', 'insight', 'perception', 'history']) if (l.length < cls(ch)[1].split(' ').length + 2 && !l.includes(k)) l.push(k); return l;
   }
   // บวกเท่าไรเวลาทอยทักษะ -> { n, known, expert }
+  // โบนัสตอนทอยลำดับเริ่มสู้ ใช้ทั้งตอนทอยจริงและบนแผ่นตัวละคร
+  const initBonus = (ch, lvl) => mod(ch?.stats?.DEX) + (hasFeat(ch, 'alert') ? 5 : 0) + (ch?.raceKey === 'harengon' ? profOf(lvl) : 0) - 2 * exhaustion(ch?.statuses);
   function skillBonus(ch, key, lvl) {
     const s = SKILL[key], p = profOf(lvl), known = skillsOf(ch).includes(key), expert = known && !!EXPERT[ch?.classKey]?.includes(key), half = !known && hasFeat(ch, 'jack');
     return { n: mod(ch.stats[s.stat]) + (expert ? p * 2 : known ? p : half ? Math.floor(p / 2) : 0), known, expert };
@@ -146,5 +148,5 @@
   const ARMS = [['graze', /ดาบใหญ่|ดาบสองมือ|ง้าว|greatsword|glaive/i], ['cleave', /ขวานใหญ่|ขวานศึก|ฮัลเบิร์ด|greataxe|halberd/i], ['push', /กระบองใหญ่|ค้อนศึก|หน้าไม้ใหญ่|หน้าไม้หนัก|หลาว|greatclub|warhammer|pike|heavy crossbow/i], ['topple', /ไม้เท้า|ไม้พลอง|พลอง|ค้อนใหญ่|สามง่าม|ตรีศูล|ทวน|staff|maul|lance|trident/i], ['slow', /ธนูยาว|หน้าไม้|สลิง|แส้|ปืนยาว|ปืนคาบ|longbow|crossbow|sling|whip|musket|rifle/i], ['nick', /มีด|กริช|เคียว|dagger|knife|sickle|scimitar/i], ['vex', /ธนู|ปืน|เรเปียร์|ดาบสั้น|ขวาน|bow|gun|pistol|rapier|shortsword|axe/i], ['sap', /ดาบ|คาตานะ|หอก|กระบอง|คทา|ค้อน|sword|katana|spear|mace|flail|hammer|club/i]];
   const mastery = (name, cls) => { if (!MARTIAL.has(cls) && cls !== 'rogue' && cls !== 'assassin') return null; const x = ARMS.find(([, re]) => re.test(String(name || ''))); return x ? { k: x[0], n: MASTER[x[0]][0], d: MASTER[x[0]][1] } : null; };
   const concDc = (dmg) => Math.min(30, Math.max(10, Math.floor(dmg / 2)));
-  return { mod, profOf, TYPES, BODY, typeOfFx, typeOfWeapon, iconOfWeapon, RACE_RES, affinity, SKILLS, SKILL, savesOf, hitDie, skillsOf, skillBonus, saveBonus, attacks, cantripDice, timesDice, exhaustion, exhaustName, FEATS, FEAT, hasFeat, featsFor, picksAt, gainAt, budget, gauge, cleanMod, mods, sum, any, all, modText, TRAITS, RARITY, concDc, HOUSE, HOUSE_KEYS, WOUNDS, SKY, mastery };
+  return { mod, profOf, TYPES, BODY, typeOfFx, typeOfWeapon, iconOfWeapon, RACE_RES, affinity, SKILLS, SKILL, savesOf, hitDie, skillsOf, skillBonus, saveBonus, initBonus, attacks, cantripDice, timesDice, exhaustion, exhaustName, FEATS, FEAT, hasFeat, featsFor, picksAt, gainAt, budget, gauge, cleanMod, mods, sum, any, all, modText, TRAITS, RARITY, concDc, HOUSE, HOUSE_KEYS, WOUNDS, SKY, mastery };
 });
